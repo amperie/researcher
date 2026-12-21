@@ -1,0 +1,151 @@
+"""Durable, single-controller queue. All transitions serialize in SQLite."""
+from contextlib import contextmanager
+import json
+import sqlite3
+import time
+from uuid import uuid4
+
+
+class Conflict(ValueError):
+    pass
+
+
+class Queue:
+    def __init__(self, path):
+        self.path = path
+        with self.transaction() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, request_id TEXT UNIQUE,
+                    state TEXT, priority INTEGER, created REAL, data TEXT);
+                CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, job TEXT, at REAL, data TEXT);
+                CREATE INDEX IF NOT EXISTS job_events ON events(job,id);
+                CREATE TABLE IF NOT EXISTS workers(name TEXT PRIMARY KEY, at REAL, data TEXT);
+            """)
+
+    @contextmanager
+    def transaction(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+            db.commit()
+        finally:
+            db.close()
+
+    @staticmethod
+    def read(db, job):
+        row = db.execute("SELECT data FROM jobs WHERE id=?", (job,)).fetchone()
+        if not row:
+            raise KeyError(job)
+        return json.loads(row[0])
+
+    @staticmethod
+    def write(db, j, message):
+        j['updated'] = time.time()
+        db.execute("UPDATE jobs SET state=?,priority=?,data=? WHERE id=?",
+                   (j['state'], j['priority'], json.dumps(j), j['id']))
+        event = dict(state=j['state'], stage=j['stage'], message=message, worker=j['worker'])
+        db.execute("INSERT INTO events(job,at,data) VALUES(?,?,?)", (j['id'], j['updated'], json.dumps(event)))
+        return j
+
+    def submit(self, request, stages):
+        with self.transaction() as db:
+            row = db.execute("SELECT data FROM jobs WHERE request_id=?", (request['request_id'],)).fetchone()
+            if row:
+                old = json.loads(row[0])
+                if old['request'] != request:
+                    raise Conflict("request_id reused with different parameters")
+                return old
+            if request.get('after'):
+                self.read(db, request['after'])
+            job = uuid4().hex
+            created = time.time()
+            db.execute("INSERT INTO jobs(id,request_id,created) VALUES(?,?,?)", (job,request['request_id'],created))
+            j = dict(id=job, request=request, state='queued', priority=request['priority'],
+                     created=created, stages=stages, stage=stages[0], host=request.get('host'),
+                     attempts=0, worker=None, lease=None, ready=0, results={})
+            return self.write(db,j,'submitted')
+
+    def get(self, job):
+        with self.transaction() as db:
+            return self.read(db,job)
+
+    def listing(self, limit=100):
+        with self.transaction() as db:
+            return [json.loads(r[0]) for r in db.execute(
+                "SELECT data FROM jobs ORDER BY created DESC LIMIT ?", (limit,))]
+
+    def events(self, job):
+        with self.transaction() as db:
+            self.read(db,job)
+            return [dict(at=t, **json.loads(d)) for t,d in db.execute(
+                "SELECT at,data FROM events WHERE job=? ORDER BY id", (job,))]
+
+    def change(self, job, action, priority=None):
+        with self.transaction() as db:
+            j = self.read(db,job)
+            state = j['state']
+            if action=='cancel' and state in ('queued','running','cancelling'):
+                j['state'] = 'cancelled' if state=='queued' else 'cancelling'
+            elif action=='resume' and state in ('failed','cancelled'):
+                j.update(state='queued', ready=0, attempts=0)
+            elif action=='priority' and state=='queued' and priority is not None:
+                j['priority'] = priority
+            else:
+                raise Conflict(f'Cannot {action} a {state} job')
+            return self.write(db,j,action)
+
+    def heartbeat(self, name, info):
+        with self.transaction() as db:
+            db.execute("INSERT OR REPLACE INTO workers VALUES(?,?,?)",(name,time.time(),json.dumps(info)))
+
+    def workers(self):
+        with self.transaction() as db:
+            return [dict(name=n,seen=t,online=time.time()-t<60,**json.loads(d))
+                    for n,t,d in db.execute("SELECT * FROM workers")]
+
+    def claim(self, worker, host, accepts, device=None):
+        with self.transaction() as db:
+            if db.execute("SELECT 1 FROM jobs WHERE state IN ('running','cancelling') AND json_extract(data,'$.worker')=?",(worker,)).fetchone():
+                return
+            for (raw,) in db.execute("SELECT data FROM jobs WHERE state='queued' ORDER BY priority DESC,created").fetchall():
+                j = json.loads(raw)
+                if j['ready']>time.time() or not accepts(j):
+                    continue
+                dep = j['request'].get('after')
+                if dep and self.read(db,dep)['state']!='succeeded':
+                    continue
+                if device and device!='cpu':j['device']=device
+                j.update(state='running', worker=worker, lease=uuid4().hex, host=j['host'] or host,
+                         attempts=j['attempts']+1)
+                return self.write(db,j,'claimed')
+
+    def finish(self, claim, ok, message, result=None):
+        with self.transaction() as db:
+            j = self.read(db,claim['id'])
+            if not j['lease'] or j['lease']!=claim['lease']:
+                raise Conflict('Expired claim')
+            if j['state']=='cancelling':
+                j['state']='cancelled'
+            elif ok:
+                j['results'][j['stage']]=result or {}
+                idx=j['stages'].index(j['stage'])+1
+                if idx==len(j['stages']):
+                    j['state']='succeeded'
+                else:
+                    j.update(stage=j['stages'][idx], state='queued', attempts=0, ready=0)
+            elif j['attempts']<=j['request']['retries']:
+                j.update(state='queued',ready=time.time()+30*j['attempts'])
+            else:
+                j['state']='failed'
+            j.update(lease=None,worker=None)
+            return self.write(db,j,message)
+
+    def recover(self):
+        # Called only after acquiring the exclusive controller lock.
+        with self.transaction() as db:
+            for (raw,) in db.execute("SELECT data FROM jobs WHERE state IN ('running','cancelling')").fetchall():
+                j=json.loads(raw)
+                j.update(state='cancelled' if j['state']=='cancelling' else 'queued',
+                         lease=None,worker=None,ready=time.time()+45)
+                self.write(db,j,'controller restarted; keep finished stages')

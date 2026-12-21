@@ -1,0 +1,37 @@
+{
+  "api": "researcher/1",
+  "providers": {
+    "local": "provider.json"
+  },
+  "initial": {
+    "metric": "MAE",
+    "hypothesis": "A fitted slope reduces held-out error compared to a constant."
+  },
+  "steps": [
+    {
+      "provider": "local",
+      "method": "evaluate",
+      "config": {
+        "seed": 12
+      }
+    },
+    {
+      "provider": "local",
+      "method": "evaluate",
+      "config": {
+        "seed": 24
+      }
+    },
+    {
+      "provider": "local",
+      "method": "evaluate",
+      "config": {
+        "seed": 36
+      }
+    },
+    {
+      "provider": "local",
+      "method": "report"
+    }
+  ]
+}

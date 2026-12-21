@@ -1,0 +1,6 @@
+tools:
+  arxiv:
+    max_results: 8
+    name: arxiv
+    path: core.tools.research_tools.collect_arxiv
+    tool: core.tools.research_tools.collect_arxiv

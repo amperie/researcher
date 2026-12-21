@@ -1,0 +1,242 @@
+"""Read-only workspace projections. UI identifiers never become arbitrary file paths."""
+from datetime import datetime,timezone
+from pathlib import Path
+import json
+import re
+from fastapi import APIRouter,HTTPException
+try:
+    from core.execution import Researcher
+    from core.execution.sdk import home
+except ModuleNotFoundError as exc:
+    if exc.name!='core.execution':raise
+    Researcher=None
+    def home():return Path.home()/'.researcher-execution'
+from core.graph.history import safe
+from navigator.archive import identity,label,ROOT
+
+router=APIRouter(prefix='/workspace')
+
+
+def iso(t):
+    return datetime.fromtimestamp(t,timezone.utc).isoformat() if t else ''
+
+
+def read(path):
+    return json.loads(path.read_text(encoding='utf-8-sig'))
+
+
+def row(key,title,profile,status,last,kind,count=1,**kw):
+    return dict(id=key,title=title,profile=profile,status=status,last=last,kind=kind,count=count,**kw)
+
+
+def step(title,stage,status,summary,date='',source='',state=None,groups=None,**kw):
+    return dict(title=title,stage=stage,status=status,date=date,source=source,summary=summary,
+                state=state or {},groups=groups or {},**kw)
+
+
+def history(root):
+    families={}
+    for file in sorted((root/'dev/state').glob('*/history/*.json')):
+        try:
+            item=read(file)
+            s=item['state']
+            profile=file.parents[1].name
+            name=s.get('root_research_direction') or s.get('research_direction') or profile
+            key='history-'+identity(profile,s.get('root_run_family_id') or s.get('campaign_id') or name)
+            families.setdefault(key,[]).append((file,profile,name,item))
+        except (OSError,ValueError,KeyError,TypeError):continue
+    return families
+
+
+def stage_outcome(item):
+    state,stage=item['state'],item['stage']
+    trial=state.get('trial_context') or {}
+    failure=trial.get('failure')
+    if item.get('error'):
+        return 'failed',item['error']
+    if failure and stage in ('prepare_experiment','execute_experiment','evaluate','store_results'):
+        origin='execute_experiment' if state.get('experiment_artifacts') else 'prepare_experiment'
+        if stage==origin:
+            return 'failed',failure
+        if stage!='prepare_experiment':
+            return 'blocked','No verified result. '+label(origin)+' failed.'
+    return 'succeeded',', '.join(label(k) for k in item['writes']) or 'State saved'
+
+
+def timeline(key,items):
+    loops=[]
+    for file,profile,name,item in items:
+        s=item['state']
+        loop=s.get('research_direction') or name
+        token=(loop,s.get('loop_index'),s.get('iteration'),s.get('trial_context',{}).get('id') if isinstance(s.get('trial_context'),dict) else None)
+        if not loops or token!=last:
+            loops.append(dict(title=loop,steps=[]))
+            last=token
+        written=item['writes']
+        outcome={k:s[k] for k in written if k in s}
+        status,summary=stage_outcome(item)
+        loops[-1]['steps'].append(step(label(item['stage']),item['stage'],status,
+            summary,item['date'],'Stage snapshot',s,output=outcome))
+    return dict(id=key,title=name,profile=profile,loops=loops)
+
+
+def execution(j,events):
+    stages=j['stages']
+    steps=[]
+    completed=[]
+    for index,name in enumerate(stages):
+        done=name in j['results']
+        current=j['stage']==name and not done
+        status='succeeded' if done else j['state'] if current else 'pending'
+        # A successful transition points at the next stage in older event records.
+        logs=[]
+        for event in events:
+            msg=event['message']
+            if (msg.startswith(name+' exit ') or (' exit ' not in msg and event['stage']==name)):
+                logs.append(dict(event,at=iso(event['at'])))
+        result=j['results'].get(name,{})
+        details={'request':j['request'],'stage':name,'status':status,'events':logs,
+                 'prior_evidence':list(completed),
+                 'finished_stages':[k for k in stages[:index+1] if k in j['results']]}
+        if current:details.update({k:j.get(k) for k in ('host','device','worker','attempts','priority')})
+        title=label(name.replace('-',' '))
+        if name.startswith('collect-'):title='Verify '+name[8:].replace('-',' ')
+        summary=logs[-1]['message'] if logs else 'Waiting for an earlier stage'
+        if name=='smoke':title='Smoke test'
+        if name=='collect-smoke':title='Verify smoke test'
+        if name=='publish':title='Publish & review'
+        if current and status=='running':
+            summary=f"Running on {j['host']}. "+('Testing a small sample before full evaluation.' if name=='smoke' else
+                'Checking saved answers and collecting results.' if name.startswith('collect-') else
+                'Publishing verified results and requesting a director review.' if name=='publish' else
+                'The next step will verify the predictions and report accuracy.')
+        elif current and status=='queued':summary='Waiting for an available worker or a prerequisite.'
+        elif done:summary='Stage completed. Select the verification step for scored results.' if name!='publish' else 'Results published.'
+        if current or done:
+            log_path=home()/j['id']/(name+'.log')
+            if re.fullmatch(r'[a-zA-Z0-9_-]+',name) and log_path.is_file():
+                with log_path.open('rb') as f:
+                    f.seek(max(0,log_path.stat().st_size-8192))
+                    lines=f.read().decode('utf8','replace').splitlines()
+                progress=[x[:200] for x in lines if re.match(r'^(?:step [0-9]|observations |training |Loading|[a-zA-Z0-9_.-]+ [0-9]+ / [0-9]+|passed )',x)]
+                if progress:result={**result,'progress_log':progress[-30:]}
+        steps.append(step(title,name,status,summary,logs[-1]['at'] if logs else '',
+            'Execution event log',details,output=result,metrics=result.get("metrics",{}),presentation=result.get("presentation",{}),total=result.get('total')))
+        if done:completed.append(dict(stage=name,outputs=list(result)))
+    return dict(id='job-'+j['id'],title=label(j['request']['task']),profile=j['host'] or 'Automatic',
+                job=j,loops=[dict(title=j['request']['request_id'],steps=steps)])
+
+
+def sdk():
+    if Researcher and (home()/'queue.db').exists() and (home()/'config.json').exists():return Researcher()
+
+
+@router.get('/devices')
+def devices():
+    client=sdk()
+    items=client.workers() if client else []
+    for _, plugin in extensions():
+        if plugin and "explorer.devices" in plugin.methods:
+            try:
+                items.extend(safe(plugin.call("explorer.devices")))
+            except (RuntimeError, ValueError, OSError):
+                continue
+    return items
+
+
+@router.get('/runs')
+def runs(live:bool=False):
+    rows=[];alerts=[]
+    try:
+        client=sdk()
+        for j in client.jobs(500) if client else []:
+            rows.append(row('job-'+j['id'],label(j['request']['task']),j['host'] or 'Auto',j['state'],
+                iso(j['updated']),'Execution',subtitle=j['request']['request_id']))
+    except Exception:alerts.append('Execution queue unavailable')
+    if not live:
+        for key,items in history(ROOT).items():
+            _,profile,title,item=items[-1]
+            failed=item.get('error') or (item['state'].get('trial_context') or {}).get('failure')
+            rows.append(row(key,title,profile,'failed' if failed else 'recorded',item['date'],'Research'))
+    for source, plugin in extensions():
+        try:
+            data = plugin.call("explorer.runs", live=live)
+            for item in data["runs"]:
+                if re.fullmatch(r"[\w.-]+",item["id"]):
+                    rows.append(safe({**item, "id":source+"~"+item["id"]}))
+            alerts.extend(safe(data.get("alerts", [])))
+        except Exception:
+            alerts.append(source+" unavailable")
+    if not live:
+        for name, path in journals().items():
+            rows.append(row("journal-"+name,name,"Campaign","recorded",iso(path.stat().st_mtime),"Campaign"))
+    return dict(runs=rows,alerts=alerts)
+
+
+def get_job(key):
+    try:
+        client=sdk()
+        if client:return client.job(key[4:])
+    except KeyError:pass
+    raise HTTPException(404,'Unknown execution')
+
+
+@router.get('/runs/{key}')
+def detail(key:str):
+    if key.startswith('job-'):
+        job=get_job(key)
+        result=execution(job.status(),job.events())
+        return safe(result)
+    if key.startswith('history-'):
+        items=history(ROOT).get(key)
+        if items:return safe(timeline(key,items))
+    if key.startswith("journal-") and key[8:] in journals():
+        import sqlite3
+        from contextlib import closing
+        path = journals()[key[8:]]
+        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+            steps=[]
+            for i, raw in db.execute("select step,state from evidence order by step"):
+                state=json.loads(raw)
+                view=state.pop("_view",{})
+                steps.append(step(view.get("title",f"Step {i}"),str(i),"recorded",view.get("summary",""),
+                    state=state,output=state,metrics=view.get("metrics",{}),presentation=view.get("presentation",{}),
+                    total=view.get("total"),files=view.get("files",[])))
+        return safe(dict(id=key,title=key[8:],profile="Campaign",loops=[dict(title=key[8:],steps=steps)]))
+    if "~" in key:
+        return extension(key,"explorer.detail")
+    raise HTTPException(404,'Run unavailable')
+
+
+
+def extensions():
+    import os
+    from researcher import Plugin
+    for i, path in enumerate(filter(None,os.getenv("RESEARCHER_EXPLORERS","").split(os.pathsep))):
+        try:
+            plugin=Plugin(path)
+        except (ValueError,OSError):
+            plugin=None
+        yield f"provider{i}", plugin
+
+
+def journals():
+    import os
+    root = Path(os.environ.get("RESEARCHER_JOURNALS","dev/journals")).resolve()
+    return {p.stem:p for p in root.glob("*.db") if p.is_file() and not p.is_symlink() and p.resolve().parent == root}
+
+
+def extension(key, method, **params):
+    source, _, name = key.partition("~")
+    for prefix, plugin in extensions():
+        if plugin and prefix == source and re.fullmatch(r"[\w.-]+",name):
+            try:
+                return safe(plugin.call(method, key=name, **params))
+            except (ValueError,RuntimeError):
+                break
+    raise HTTPException(404,"Unavailable evidence")
+
+
+@router.get("/runs/{key}/artifacts/{handle}")
+def artifact(key:str, handle:str):
+    return extension(key,"explorer.artifact",handle=handle)

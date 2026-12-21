@@ -1,0 +1,11 @@
+{
+  "api": "researcher/1",
+  "command": [
+    "{python}",
+    "worker.py"
+  ],
+  "methods": [
+    "evaluate",
+    "report"
+  ]
+}

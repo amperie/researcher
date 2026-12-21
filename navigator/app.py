@@ -1,0 +1,15 @@
+"""Both entry points serve the same workspace."""
+from web.app import app
+from .routes import install,answer_model,collect
+
+def create_app(loader=collect,answer=answer_model):
+    from fastapi import FastAPI
+    from fastapi.staticfiles import StaticFiles
+    from web.app import STATIC_ROOT,index
+    from web.progress import router
+    custom=FastAPI()
+    custom.mount('/static',StaticFiles(directory=STATIC_ROOT))
+    custom.get('/')(index)
+    custom.include_router(router)
+    install(custom,loader,answer)
+    return custom

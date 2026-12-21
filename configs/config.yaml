@@ -1,0 +1,77 @@
+llm_provider: anthropic
+llm_model: null
+anthropic_api_key: '${ANTHROPIC_API_KEY:}'
+openai_api_key: '${OPENAI_API_KEY:}'
+mongo_url: '${MONGO_URL:mongodb://localhost:27017}'
+datasets_db_name: researcher_datasets
+artifacts_db_name: ${ARTIFACTS_DB_NAME:researcher_artifacts}
+artifacts_collection: ${ARTIFACTS_COLLECTION:artifacts}
+chroma_host: '${CHROMA_HOST:localhost}'
+chroma_port: ${CHROMA_PORT:8001}
+chroma_ssl: false
+chroma_auth_token: '${CHROMA_AUTH_TOKEN:}'
+chroma_collection: experiments
+memory_graph_backend: ${MEMORY_GRAPH_BACKEND:noop}
+memory_neo4j_uri: '${MEMORY_NEO4J_URI:}'
+memory_neo4j_username: ${MEMORY_NEO4J_USERNAME:neo4j}
+memory_neo4j_password: '${MEMORY_NEO4J_PASSWORD:}'
+memory_neo4j_database: ${MEMORY_NEO4J_DATABASE:neo4j}
+mlflow_uri: '${MLFLOW_URI:sqlite:///research.db}'
+artifact_store_backend: '${ARTIFACT_STORE_BACKEND:local}'
+dev_root: ${DEV_ROOT:dev}
+artifact_store_root: ${ARTIFACT_STORE_ROOT:dev/artifacts}
+cache_locations:
+  uv:
+    windows: dev/cache
+    linux: dev/cache
+    macos: dev/cache
+s3_endpoint_url: '${S3_ENDPOINT_URL:}'
+s3_access_key_id: '${S3_ACCESS_KEY_ID:}'
+s3_secret_access_key: '${S3_SECRET_ACCESS_KEY:}'
+s3_bucket: '${S3_BUCKET:}'
+s3_region_name: '${S3_REGION_NAME:}'
+s3_prefix: '${S3_PREFIX:}'
+s3_secure: '${S3_SECURE:}'
+experiment_timeout_seconds: 18000
+validate_timeout_seconds: 120
+experiments_dir: ${EXPERIMENTS_DIR:dev/experiments}
+ray_mode: ${RAY_MODE:local}
+ray_address: ${RAY_ADDRESS:auto}
+ray_namespace: '${RAY_NAMESPACE:research}'
+max_arxiv_papers: 10
+maintenance:
+  dev_cleanup:
+    enabled: true
+    interval_hours: 12
+    state_keep_latest: 8
+    state_max_age_days: 14
+    papers_max_age_days: 30
+    generated_tests_max_age_days: 14
+    terminal_jobs_max_age_days: 7
+logging:
+  level: DEBUG
+  ignore_loggers:
+  - name: pymongo
+    max_level: INFO
+  - name: mongo
+    max_level: INFO
+  - name: neo4j
+    max_level: INFO
+  - name: chromadb
+    max_level: INFO
+  - name: chroma
+    max_level: INFO
+  console:
+    enabled: true
+    level: INFO
+    format: '%(asctime)s [%(levelname)-8s] %(name)s (%(filename)s:%(lineno)d): %(message)s'
+    datefmt: '%H:%M:%S'
+  file:
+    enabled: true
+    level: DEBUG
+    path: logs/research.log
+    max_bytes: 10485760
+    backup_count: 5
+    format: '%(asctime)s [%(levelname)-8s] %(name)-40s (%(filename)s:%(lineno)d):
+      %(message)s'
+    datefmt: '%Y-%m-%d %H:%M:%S'

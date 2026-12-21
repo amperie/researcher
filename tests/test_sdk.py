@@ -32,7 +32,7 @@ class Protocol(unittest.TestCase):
     def test_contract(self):
         with self.assertRaises(ValueError):
             Plugin(self.manifest).call("unknown")
-        for change in [dict(command="sh"), dict(methods=[]), dict(api="old"), dict(timeout=-1)]:
+        for change in [dict(command="sh"), dict(methods=[]), dict(api="old"), dict(timeout=-1), dict(methods=["a","a"]), dict(timeout=True)]:
             self.manifest.write_text(json.dumps(dict(self.spec, **change)))
             with self.assertRaises(ValueError):
                 Plugin(self.manifest)

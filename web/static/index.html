@@ -1,0 +1,272 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Researcher · Experiments</title>
+<link rel="stylesheet" href="/static/records.css"><link rel="stylesheet" href="/static/workspace.css">
+</head><body>
+<header class="top">
+<div class="brand"><svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><path d="M8 8v20M8 18h9l10-10M17 18l10 10" stroke="#6de2c9" fill="none" stroke-width="2.5"/><g fill="#a3f7e4"><circle cx="8" cy="8" r="4"/><circle cx="8" cy="28" r="4"/><circle cx="27" cy="8" r="4"/><circle cx="27" cy="28" r="4"/></g></svg>Researcher</div>
+<span class="topTitle">Experiment explorer</span>
+<nav><span id="sync" role="status">Connecting…</span><button id="refresh">↻ Refresh</button><button id="tools">System</button></nav></header>
+<div class="workspace"><aside class="library">
+<div class="filters">
+<div class="line"><h2>Runs</h2><span class="count" id="count"></span></div>
+<label class="search"><span class="sr">Find runs</span><input type="search" id="filter" placeholder="Search runs and profiles"></label>
+<div class="pair">
+<label><span class="sr">Source</span><select id="source"><option value="">All sources</option><option>Execution</option><option>Study</option><option>Research</option><option>Archive</option><option>Record</option></select></label>
+<label><span class="sr">State</span><select id="status"><option value="">All states</option><option value="live">In progress</option><option value="done">Completed</option><option value="issues">Needs attention</option><option value="recorded">Recorded</option></select></label>
+</div>
+<details id="filters"><summary>More filters</summary>
+<label>Profile<select id="profiles"><option value="">All profiles</option></select></label>
+<label>Year<select id="years"><option value="">All years</option></select></label>
+<label><input type="checkbox" id="multi"> Multiple loops only</label>
+<div class="pair"><label>Min AUC<input id="minAuc" type="number" min="0" max="1" step=".001"></label><label>Max AUC<input id="maxAuc" type="number" min="0" max="1" step=".001"></label></div>
+<button id="clear">Clear filters</button></details></div>
+<div id="list" aria-label="Research runs"><p>Loading runs…</p></div></aside>
+<main class="content" id="main">
+<div id="alerts"></div>
+<div class="line crumb"><button id="browse">☰ Runs</button><span id="origin"></span><button id="copy" hidden>Copy link</button></div>
+<h1 id="heading" tabindex="-1">Loading experiments…</h1>
+<div id="subtitle"></div><div id="overview"></div>
+<div id="toolbar" hidden><label id="loopLabel">Loop <select id="loops"></select></label>
+<button id="askButton">Ask about this run</button><button id="recordButton">Inspect record</button></div>
+<section id="ask" hidden><form><label for="question">Ask about saved evidence</label><div class="line"><input id="question" maxlength="600" required placeholder="What changed between loops?"><button>Ask</button></div></form><div id="answer" role="status"></div></section>
+<details id="pipeline" hidden open><summary>Researcher pipeline</summary><small id="provenance"></small><div id="routeMap" role="group" aria-label="Pipeline stages"></div><div id="decisions"></div></details>
+<section class="journey" hidden>
+<div class="path"><div class="line"><h2 id="phaseTitle">Execution</h2><span class="count" id="stepCount"></span></div><div id="flow" aria-label="Experiment stages"></div></div>
+<section id="focus"><div id="stepHeader"></div>
+<div id="tabs" class="line"><button data-view="evidence">Outcome</button><button data-view="changes">Changes</button><button data-view="state">State</button><button data-view="files">Artifacts</button></div>
+<div id="detail"></div></section></section>
+<section class="records" id="inspector" hidden>      <div id="emptyState" class="empty">Select a run from the left.</div>
+      <div id="runView" style="display:none" class="stack">
+        <section class="panel stack">
+          <div>
+            <h2 id="runTitle"></h2>
+            <p id="runSubtitle" class="muted"></p>
+          </div>
+          <div id="runChips" class="chips"></div>
+          <div id="summaryGrid" class="meta-grid"></div>
+          <div id="textPanels" class="accordion-stack"></div>
+        </section>
+
+        <section class="panel">
+          <div class="tabs">
+            <button class="tab active" data-tab="summary">Summary</button>
+            <button class="tab" data-tab="handoff">Handoff</button>
+            <button class="tab" data-tab="proposal-seed">Proposal Seed</button>
+            <button class="tab" data-tab="artifacts">Artifacts</button>
+            <button class="tab" data-tab="family">Family</button>
+            <button class="tab" data-tab="graph">Graph</button>
+            <button class="tab" data-tab="json">JSON</button>
+          </div>
+
+          <div id="tab-summary" class="tab-pane active">
+            <div class="stack">
+              <div class="panel">
+                <h3>Backend Overview</h3>
+                <div id="backendOverview" class="meta-grid"></div>
+              </div>
+              <div class="panel">
+                <h3>Related Records</h3>
+                <div id="relatedRecords" class="record-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="tab-artifacts" class="tab-pane">
+            <div id="artifactList" class="artifact-list"></div>
+          </div>
+
+          <div id="tab-handoff" class="tab-pane">
+            <div class="stack">
+              <div class="panel stack">
+                <div>
+                  <h3>Next Direction Handoff</h3>
+                  <p class="muted">Edit the next direction, choose which snippets to carry over, save it as a linked handoff record, then copy the exact CLI command for the next run.</p>
+                </div>
+                <div class="field-row">
+                  <div>
+                    <h3>Title</h3>
+                    <input id="handoffTitle" placeholder="Short handoff title">
+                  </div>
+                  <div>
+                    <h3>CLI Command</h3>
+                    <input id="handoffCommand" readonly>
+                  </div>
+                </div>
+                <div>
+                  <h3>Launch Direction</h3>
+                  <textarea id="handoffLaunchDirection" placeholder="The research direction to launch next"></textarea>
+                </div>
+                <div class="field-row">
+                  <div>
+                    <h3>Suggested Direction</h3>
+                    <textarea id="handoffSuggestedDirection" placeholder="Optional alternate wording or shorter label"></textarea>
+                  </div>
+                  <div>
+                    <h3>Rationale</h3>
+                    <textarea id="handoffRationale" placeholder="Why this should be the next run"></textarea>
+                  </div>
+                </div>
+                <div>
+                  <h3>User Notes</h3>
+                  <textarea id="handoffUserNotes" placeholder="Additional guidance, constraints, or edits from the operator"></textarea>
+                </div>
+                <div>
+                  <h3>Included Snippets</h3>
+                  <div id="handoffSnippetList" class="snippet-list"></div>
+                </div>
+                <div>
+                  <h3>Prompt Preview</h3>
+                  <pre id="handoffPromptPreview"></pre>
+                </div>
+                <div class="button-row">
+                  <button id="saveHandoff">Save Handoff</button>
+                  <button id="copyHandoffPrompt" class="secondary">Copy Prompt</button>
+                  <button id="copyHandoffCommand" class="secondary">Copy CLI Command</button>
+                  <button id="newHandoffDraft" class="secondary">New From Run</button>
+                </div>
+                <div id="handoffStatus" class="muted">No handoff saved yet.</div>
+              </div>
+              <div class="panel">
+                <h3>Saved Handoffs</h3>
+                <div id="savedHandoffList" class="saved-handoff-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="tab-proposal-seed" class="tab-pane">
+            <div class="stack">
+              <div class="panel stack">
+                <div>
+                  <h3>Proposal Seed</h3>
+                  <p class="muted">Author a proposal-stage seed as JSON so the next run can begin with an exact proposal template instead of relying on ideation and proposal generation.</p>
+                </div>
+                <div class="field-row">
+                  <div>
+                    <h3>Title</h3>
+                    <input id="proposalSeedTitle" placeholder="Short proposal seed title">
+                  </div>
+                  <div>
+                    <h3>CLI Command</h3>
+                    <input id="proposalSeedCommand" readonly>
+                  </div>
+                </div>
+                <div>
+                  <h3>Research Direction</h3>
+                  <textarea id="proposalSeedDirection" placeholder="Direction context to carry with the proposal seed"></textarea>
+                </div>
+                <div>
+                  <h3>Proposal Template JSON</h3>
+                  <textarea id="proposalSeedTemplate" placeholder='{"name":"...", "description":"..."}'></textarea>
+                </div>
+                <div>
+                  <h3>Planning Notes</h3>
+                  <textarea id="proposalSeedNotes" placeholder="Optional operator notes for the implementation planning step"></textarea>
+                </div>
+                <div>
+                  <h3>Included Snippets</h3>
+                  <div id="proposalSeedSnippetList" class="snippet-list"></div>
+                </div>
+                <div>
+                  <h3>Preview</h3>
+                  <pre id="proposalSeedPreview"></pre>
+                </div>
+                <div class="button-row">
+                  <button id="saveProposalSeed">Save Proposal Seed</button>
+                  <button id="copyProposalSeedCommand" class="secondary">Copy CLI Command</button>
+                  <button id="newProposalSeedDraft" class="secondary">New From Run</button>
+                </div>
+                <div id="proposalSeedStatus" class="muted">No proposal seed saved yet.</div>
+              </div>
+              <div class="panel">
+                <h3>Saved Proposal Seeds</h3>
+                <div id="savedProposalSeedList" class="saved-handoff-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="tab-family" class="tab-pane">
+            <div class="stack">
+              <div class="panel">
+                <h3>Run Family</h3>
+                <div id="familyOverview" class="meta-grid"></div>
+              </div>
+              <div class="panel">
+                <h3>Family Runs</h3>
+                <div id="familyRunList" class="record-list"></div>
+              </div>
+              <div class="panel graph">
+                <svg id="familyGraphSvg" viewBox="0 0 900 420" preserveAspectRatio="xMidYMid meet"></svg>
+                <div class="meta-grid">
+                  <div class="panel">
+                    <h3>Nodes</h3>
+                    <div id="familyGraphNodes" class="kv-list"></div>
+                  </div>
+                  <div class="panel">
+                    <h3>Edges</h3>
+                    <div id="familyGraphEdges" class="kv-list"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="tab-graph" class="tab-pane">
+            <div class="graph">
+              <svg id="graphSvg" viewBox="0 0 900 420" preserveAspectRatio="xMidYMid meet"></svg>
+              <div class="meta-grid">
+                <div class="panel">
+                  <h3>Nodes</h3>
+                  <div id="graphNodes" class="kv-list"></div>
+                </div>
+                <div class="panel">
+                  <h3>Edges</h3>
+                  <div id="graphEdges" class="kv-list"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="tab-json" class="tab-pane">
+            <div class="json-block">
+              <div>
+                <h3>Run Record</h3>
+                <pre id="jsonRunRecord"></pre>
+              </div>
+              <div>
+                <h3>Related Records</h3>
+                <pre id="jsonRelatedRecords"></pre>
+              </div>
+              <div>
+                <h3>Chroma Projection</h3>
+                <pre id="jsonChroma"></pre>
+              </div>
+              <div>
+                <h3>MLflow</h3>
+                <pre id="jsonMlflow"></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+</section>
+</main></div>
+<dialog id="system" class="records"><div class="line"><h2>System & storage</h2><button data-close>Close</button></div><div id="devices"></div><div>          <button id="loadDiagnostics" class="secondary">Show Diagnostics</button>
+        </div>
+        <div class="panel stack">
+          <div>
+            <h3>Orphan Cleanup</h3>
+            <p class="muted">Dry-run and remove Chroma, Neo4j, and artifact storage entries that are not rooted in Mongo memory records.</p>
+          </div>
+          <button id="scanOrphans">Scan Orphans</button>
+          <button id="deleteOrphans" class="danger" disabled>Delete Orphans</button>
+          <div id="orphanSummary" class="muted">No scan has been run.</div>
+          <pre id="orphanJson"></pre>
+        </div>
+        <div id="diagnosticsPanel" class="panel" style="display:none">
+          <h3>Diagnostics</h3>
+          <pre id="diagnosticsJson"></pre>
+        </div>
+</dialog>
+<dialog id="preview"><div class="line"><h2 id="fileTitle">Artifact</h2><button data-close>Close</button></div><div id="fileBody"></div></dialog>
+<script src="/static/records.js"></script><script src="/static/workspace.js"></script></body></html>

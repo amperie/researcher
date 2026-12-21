@@ -1,0 +1,8 @@
+name: general
+roles:
+  - name: facilitator
+    persona_type: facilitator
+    goal: Define the research question and success criteria.
+  - name: reviewer
+    persona_type: critic
+    goal: Identify confounds and propose a control.

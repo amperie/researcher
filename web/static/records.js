@@ -86,8 +86,7 @@
       document.getElementById("runTitle").textContent = summary.proposal_name || record.title || record.record_id;
       document.getElementById("runSubtitle").textContent = `${state.detail.profile_name} · ${summary.experiment_id || record.record_id} · ${summary.created_at || ""}`;
       document.getElementById("runChips").innerHTML = [
-        chip(summary.dataset || "dataset?"),
-        chip(summary.detector || "detector?"),
+        ...Object.entries(summary.display_fields || {}).map(([k,v])=>chip(k+" · "+v)),
         chip(summary.assessment || "unassessed"),
         chip(`${summary.primary_metric_name || "metric"}=${summary.primary_metric_value ?? "n/a"}`),
       ].join("");
@@ -737,17 +736,6 @@
       if (!text) return null;
       const parsed = Number(text);
       return Number.isFinite(parsed) ? parsed : null;
-    }
-
-    function aucMatches(run, minAuc, maxAuc) {
-      if (minAuc === null && maxAuc === null) return true;
-      const metricName = String(run.primary_metric_name || "").toLowerCase();
-      if (!metricName.includes("auc")) return false;
-      const value = Number(run.primary_metric_value);
-      if (!Number.isFinite(value)) return false;
-      if (minAuc !== null && value < minAuc) return false;
-      if (maxAuc !== null && value > maxAuc) return false;
-      return true;
     }
 
     function isFinishedRun(run) {

@@ -41,3 +41,5 @@ The optional graph CLI is `python main.py --help`. It supports iterative proposa
 Providers run as the current user and inherit the environment. Review manifests, executable code, profiles and generated programs before use. Run research that generates code in an isolated environment with limited credentials. Keep the explorer on loopback. Journals and logs may contain sensitive data. Keep them outside source control.
 
 Use synthetic fixtures for tests. Do not commit local configuration, research outputs, credentials or third-party plugins. Report security concerns privately to the maintainer.
+
+See [scheduled campaign steps](docs/scheduling.md) for local and SSH jobs, GPU allocation and recovery.

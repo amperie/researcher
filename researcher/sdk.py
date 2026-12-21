@@ -61,14 +61,22 @@ def run(campaign, db, *, limit=None):
     steps = spec["steps"]
     if spec.get("api") != "researcher/1" or not isinstance(steps, list) or not steps:
         raise ValueError("Invalid campaign")
+    hosts=json.loads((path.parent/spec['hosts']).read_bytes()) if 'hosts' in spec else {}
     for step in steps:
+        if 'reduce' in step and (not hosts or step['reduce'] not in providers[step['provider']].methods):
+            raise ValueError('Missing hosts or reducer')
         if step["method"] not in providers[step["provider"]].methods:
             raise ValueError("Unavailable campaign method")
-    key = hashlib.sha256(encode([spec, {k: [str(p.root), p.spec] for k,p in providers.items()}]).encode()).hexdigest()
+    key = hashlib.sha256(encode([spec, *([hosts] if hosts else []), {k: [str(p.root), p.spec] for k,p in providers.items()}]).encode()).hexdigest()
     Path(db).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(db, timeout=5, isolation_level=None)
     try:
         con.execute("CREATE TABLE IF NOT EXISTS evidence (step INTEGER PRIMARY KEY, campaign TEXT, state TEXT)")
+        extra={}
+        if hosts:
+            con.execute("CREATE TABLE IF NOT EXISTS identity (id INTEGER PRIMARY KEY, run TEXT)")
+            con.execute("INSERT OR IGNORE INTO identity VALUES (1,lower(hex(randomblob(16))))")
+            extra['run_id']=con.execute("SELECT run FROM identity WHERE id=1").fetchone()[0]
         while True:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT step,campaign,state FROM evidence ORDER BY step DESC LIMIT 1").fetchone()
@@ -81,7 +89,13 @@ def run(campaign, db, *, limit=None):
             state = dict(state)
             state.pop("_view", None)
             patch = providers[step["provider"]].call(step["method"], state=state,
-                config=step.get("config", {}), step=i, campaign=key)
+                config=step.get("config", {}), step=i, campaign=key,**extra)
+            if 'reduce' in step:
+                from .execution.batch import dispatch
+                folder=Path(str(db)+'.jobs')/extra['run_id']/str(i)
+                outputs=dispatch(folder,hosts,patch['jobs'])
+                patch=providers[step['provider']].call(step['reduce'],state=state,config=step.get('config',{}),
+                    step=i,campaign=key,outputs=outputs,**extra)
             if not isinstance(patch, dict):
                 raise TypeError("Step must return an object")
             con.execute("INSERT INTO evidence VALUES (?,?,?)", (i+1, key, encode({**state, **patch})))

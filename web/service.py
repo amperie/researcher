@@ -77,7 +77,7 @@ def list_run_summaries(*, profile_name: str | None = None, limit: int = 100) -> 
         except Exception:
             continue
         for record in records:
-            if record.get("domain") and record["domain"]!=ctx.name:
+            if record.get("domain")!=ctx.name:
                 continue
             metadata = dict(record.get("metadata") or {})
             record_id = str(record.get("record_id") or "")
@@ -98,8 +98,7 @@ def list_run_summaries(*, profile_name: str | None = None, limit: int = 100) -> 
                 "created_at": str(record.get("created_at") or ""),
                 "experiment_id": experiment_id,
                 "proposal_name": str(metadata.get("proposal_name") or ""),
-                "dataset": str(metadata.get("dataset") or ""),
-                "detector": str(metadata.get("detector") or ""),
+                "display_fields": _display_fields(ctx.profile,metadata),
                 "assessment": str(metadata.get("assessment") or ""),
                 "mlflow_run_id": str(metadata.get("mlflow_run_id") or ""),
                 "mlflow_ui_url": str(mlflow_bundle.get("ui_url") or ""),
@@ -128,7 +127,7 @@ def _pipeline_run_summaries(ctx: ProfileContext, seen_run_keys: set[tuple[str, s
         return []
     output: list[dict[str, Any]] = []
     for record in records:
-        if record.get("domain") and record["domain"]!=ctx.name:
+        if record.get("domain")!=ctx.name:
             continue
         metadata = dict(record.get("metadata") or {})
         family_id = str(metadata.get("root_run_family_id") or "")
@@ -142,8 +141,7 @@ def _pipeline_run_summaries(ctx: ProfileContext, seen_run_keys: set[tuple[str, s
             "created_at": str(record.get("created_at") or ""),
             "experiment_id": "",
             "proposal_name": "pipeline run",
-            "dataset": "",
-            "detector": "",
+            "display_fields": {},
             "assessment": "planning",
             "mlflow_run_id": "",
             "mlflow_ui_url": "",
@@ -178,7 +176,7 @@ def diagnostics() -> dict[str, Any]:
                 "artifact_collection": storage_cfg.get("artifacts_collection") or getattr(cfg, "artifacts_collection", "artifacts"),
             })
             try:
-                item["object_counts"] = _diagnostic_object_counts(doc_store)
+                item["object_counts"] = _diagnostic_object_counts(doc_store,profile_name)
                 item["experiment_result_count"] = int((item["object_counts"] or {}).get("experiment_result", 0))
                 if item["experiment_result_count"] == 0 and item["object_counts"]:
                     item["empty_reason"] = (
@@ -213,6 +211,8 @@ def delete_orphans(*, profile_name: str | None = None) -> dict[str, Any]:
 def create_run_handoff(profile_name: str, record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     ctx = _load_context(profile_name)
     record = ctx.memory_service.document_store.get(record_id)
+    if record and record.get("domain") != ctx.name:
+        record = None
     if not record:
         record = _raw_result_record(ctx.profile, record_id)
     if not record:
@@ -230,6 +230,8 @@ def create_run_handoff(profile_name: str, record_id: str, payload: dict[str, Any
 def create_proposal_seed(profile_name: str, record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     ctx = _load_context(profile_name)
     record = ctx.memory_service.document_store.get(record_id)
+    if record and record.get("domain") != ctx.name:
+        record = None
     if not record:
         record = _raw_result_record(ctx.profile, record_id)
     if not record:
@@ -253,6 +255,8 @@ def create_proposal_seed(profile_name: str, record_id: str, payload: dict[str, A
 def get_run_bundle(profile_name: str, record_id: str) -> dict[str, Any]:
     ctx = _load_context(profile_name)
     record = ctx.memory_service.document_store.get(record_id)
+    if record and record.get("domain") != ctx.name:
+        record = None
     if not record:
         record = _raw_result_record(ctx.profile, record_id)
     if not record:
@@ -288,8 +292,7 @@ def get_run_bundle(profile_name: str, record_id: str) -> dict[str, Any]:
                 "record_id": record_id,
                 "experiment_id": str(metadata.get("experiment_id") or ""),
                 "proposal_name": str(metadata.get("proposal_name") or ""),
-                "dataset": str(metadata.get("dataset") or ""),
-                "detector": str(metadata.get("detector") or ""),
+                "display_fields": _display_fields(ctx.profile,metadata),
                 "assessment": str(metadata.get("assessment") or ""),
                 "hypothesis_supported": metadata.get("hypothesis_supported"),
                 "created_at": str(record.get("created_at") or ""),
@@ -500,7 +503,7 @@ def _raw_result_summaries(profile: dict[str, Any], *, limit: int, seen_ids: set[
     try:
         docs = list(
             client[db_name][collection_name]
-            .find({}, {"_id": 0})
+            .find({"profile":profile["name"]}, {"_id": 0})
             .sort("inserted_at", -1)
             .limit(limit)
         )
@@ -526,8 +529,7 @@ def _raw_result_summaries(profile: dict[str, Any], *, limit: int, seen_ids: set[
             "created_at": str(doc.get("inserted_at") or ""),
             "experiment_id": experiment_id,
             "proposal_name": str(doc.get("proposal_name") or ""),
-            "dataset": str((doc.get("proposal") or {}).get("dataset") or ""),
-            "detector": str((doc.get("proposal") or {}).get("detector") or ""),
+            "display_fields": _display_fields(profile,doc),
             "assessment": str(((doc.get("evaluation_summary") or {}).get("per_proposal_analysis") or {}).get(str(doc.get("proposal_name") or ""), {}).get("assessment") or ""),
             "mlflow_run_id": mlflow_run_id,
             "mlflow_ui_url": str(mlflow_bundle.get("ui_url") or ""),
@@ -545,7 +547,7 @@ def _raw_result_record(profile: dict[str, Any], record_id: str) -> dict[str, Any
     client, db_name, collection_name = _results_store(profile)
     try:
         doc = client[db_name][collection_name].find_one(
-            {"$or": [{"experiment_id": record_id}, {"proposal_name": record_id}]},
+            {"profile":profile["name"], "$or": [{"experiment_id": record_id}, {"proposal_name": record_id}]},
             {"_id": 0},
         )
     except Exception:
@@ -590,6 +592,7 @@ def _synthetic_memory_record_from_result(profile: dict[str, Any], doc: dict[str,
             "experiment_id": experiment_id,
             "proposal_name": proposal_name,
             "profile": str(doc.get("profile") or profile.get("name") or ""),
+            "proposal": doc.get("proposal") or {},
             "research_direction": str(doc.get("research_direction") or ""),
             "root_run_family_id": str(doc.get("root_run_family_id") or ""),
             "root_research_direction": str(doc.get("root_research_direction") or doc.get("research_direction") or ""),
@@ -620,14 +623,18 @@ def _synthetic_memory_record_from_result(profile: dict[str, Any], doc: dict[str,
     }
 
 
+def _display_fields(profile, metadata):
+    fields = (profile.get("explorer") or {}).get("fields") or {}
+    proposal = metadata.get("proposal") if isinstance(metadata.get("proposal"),dict) else {}
+    return {str(label):str(value) for key,label in fields.items()
+            if (value := metadata.get(key,proposal.get(key))) is not None}
+
+
 def _primary_metric_name(profile: dict[str, Any], metadata: dict[str, Any]) -> str:
     configured = str((profile.get("evaluation") or {}).get("primary_metric") or "").strip()
     if configured:
         return configured
-    for fallback in ("test_auc", "best_metric_value"):
-        if fallback in metadata:
-            return fallback
-    return "metric"
+    return str(metadata.get("primary_metric_name") or ("best_metric_value" if "best_metric_value" in metadata else "metric"))
 
 
 def _related_records(ctx: ProfileContext, run_record: dict[str, Any]) -> list[dict[str, Any]]:
@@ -653,6 +660,7 @@ def _related_records(ctx: ProfileContext, run_record: dict[str, Any]) -> list[di
     output: list[dict[str, Any]] = []
     for record_filter in filters:
         for record in ctx.memory_service.find_records(record_filter, limit=200):
+            if record.get("domain") != ctx.name:continue
             record_key = str(record.get("record_id") or "")
             if not record_key or record_key in seen:
                 continue
@@ -688,15 +696,15 @@ def _artifact_records(profile: dict[str, Any], run_record: dict[str, Any], metad
         except Exception as exc:
             records.append({"artifact_id": artifact_id, "error": str(exc)})
             continue
-        if record:
+        if record and record.get("profile_name")==profile["name"]:
             records.append(record)
 
     proposal_name = str(metadata.get("proposal_name") or "")
     if proposal_name:
         try:
-            for record in store.find({"proposal_name": proposal_name}, limit=200):
+            for record in store.find({"profile_name":profile["name"],"proposal_name":proposal_name}, limit=200):
                 artifact_id = str(record.get("artifact_id") or "")
-                if artifact_id and artifact_id not in artifact_ids:
+                if record.get("profile_name")==profile["name"] and artifact_id and artifact_id not in artifact_ids:
                     records.append(record)
                     artifact_ids.append(artifact_id)
         except Exception as exc:
@@ -774,7 +782,7 @@ def _family_bundle(ctx: ProfileContext, run_record: dict[str, Any]) -> dict[str,
         records = list(ctx.memory_service.find_records({"metadata.root_run_family_id": family_id}, limit=500))
     except Exception:
         records = []
-    records = [record for record in records if str(record.get("object_type") or "") == "experiment_result"]
+    records = [record for record in records if record.get("domain")==ctx.name and str(record.get("object_type") or "") == "experiment_result"]
 
     if not records:
         records = _raw_family_records(ctx.profile, family_id)
@@ -793,7 +801,7 @@ def _raw_family_records(profile: dict[str, Any], family_id: str) -> list[dict[st
     try:
         docs = list(
             client[db_name][collection_name]
-            .find({"root_run_family_id": family_id}, {"_id": 0})
+            .find({"profile":profile["name"],"root_run_family_id":family_id}, {"_id": 0})
             .sort("inserted_at", 1)
         )
     except Exception:
@@ -923,8 +931,6 @@ def _run_text_panels(run_record: dict[str, Any], related_records: list[dict[str,
             [
                 ("name", "Name"),
                 ("description", "Description"),
-                ("dataset", "Dataset"),
-                ("detector", "Detector"),
                 ("hypothesis", "Hypothesis"),
                 ("rationale", "Rationale"),
             ],
@@ -994,8 +1000,6 @@ def _record_text(record: dict[str, Any] | None) -> str:
                 ("description", "Description"),
                 ("hypothesis", "Hypothesis"),
                 ("rationale", "Rationale"),
-                ("dataset", "Dataset"),
-                ("detector", "Detector"),
                 ("base_class", "Base Class"),
                 ("main_method", "Main Method"),
                 ("class_name", "Class"),
@@ -1101,8 +1105,6 @@ def _run_goal_text(run_record: dict[str, Any]) -> str:
     parts = [
         f"Direction: {metadata.get('research_direction')}" if metadata.get("research_direction") else "",
         f"Proposal: {metadata.get('proposal_name')}" if metadata.get("proposal_name") else "",
-        f"Dataset: {proposal.get('dataset') or metadata.get('dataset')}" if (proposal.get("dataset") or metadata.get("dataset")) else "",
-        f"Detector: {proposal.get('detector') or metadata.get('detector')}" if (proposal.get("detector") or metadata.get("detector")) else "",
         f"What it is testing: {proposal.get('description')}" if proposal.get("description") else "",
         f"Hypothesis: {proposal.get('hypothesis')}" if proposal.get("hypothesis") else "",
         f"Rationale: {proposal.get('rationale')}" if proposal.get("rationale") else "",
@@ -1140,9 +1142,9 @@ def _dedupe_dicts(items: list[dict[str, Any]], keys: tuple[str, ...]) -> list[di
     return output
 
 
-def _diagnostic_object_counts(doc_store: Any, *, limit: int = 2000) -> dict[str, int]:
+def _diagnostic_object_counts(doc_store: Any, profile_name: str, *, limit: int = 2000) -> dict[str, int]:
     counts: dict[str, int] = {}
-    for record in doc_store.find({}, limit=limit):
+    for record in doc_store.find({"domain":profile_name}, limit=limit):
         object_type = str(record.get("object_type") or record.get("kind") or "unknown")
         counts[object_type] = counts.get(object_type, 0) + 1
     return dict(sorted(counts.items(), key=lambda item: item[0]))

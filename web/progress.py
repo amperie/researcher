@@ -80,7 +80,7 @@ def timeline(key,items):
     return dict(id=key,title=name,profile=profile,loops=loops)
 
 
-def execution(j,events):
+def execution(j,events,*,local=True):
     stages=j['stages']
     steps=[]
     completed=[]
@@ -107,12 +107,14 @@ def execution(j,events):
         if name=='publish':title='Publish & review'
         if current and status=='running':
             summary=f"Running on {j['host']}. "+('Testing a small sample before full evaluation.' if name=='smoke' else
-                'Checking saved answers and collecting results.' if name.startswith('collect-') else
-                'Publishing verified results and requesting a director review.' if name=='publish' else
-                'The next step will verify the predictions and report accuracy.')
+                'Collecting saved results.' if name.startswith('collect-') else
+                'Publishing results.' if name=='publish' else
+                'Waiting for the next worker update.')
         elif current and status=='queued':summary='Waiting for an available worker or a prerequisite.'
         elif done:summary='Stage completed. Select the verification step for scored results.' if name!='publish' else 'Results published.'
-        if current or done:
+        if current and not local and j.get("progress_log"):
+            result={**result,"progress_log":j["progress_log"]}
+        if local and (current or done):
             log_path=home()/j['id']/(name+'.log')
             if re.fullmatch(r'[a-zA-Z0-9_-]+',name) and log_path.is_file():
                 with log_path.open('rb') as f:
@@ -121,7 +123,7 @@ def execution(j,events):
                 progress=[x[:200] for x in lines if re.match(r'^(?:step [0-9]|observations |training |Loading|[a-zA-Z0-9_.-]+ [0-9]+ / [0-9]+|passed )',x)]
                 if progress:result={**result,'progress_log':progress[-30:]}
         steps.append(step(title,name,status,summary,logs[-1]['at'] if logs else '',
-            'Execution event log',details,output=result,metrics=result.get("metrics",{}),presentation=result.get("presentation",{}),total=result.get('total')))
+            'Execution event log',details,output=result,metrics=result.get("metrics",{}),presentation=result.get("presentation",{}),total=result.get('total'),files=result.get('files',[])))
         if done:completed.append(dict(stage=name,outputs=list(result)))
     return dict(id='job-'+j['id'],title=label(j['request']['task']),profile=j['host'] or 'Automatic',
                 job=j,loops=[dict(title=j['request']['request_id'],steps=steps)])
@@ -169,7 +171,7 @@ def runs(live:bool=False):
             alerts.append(source+" unavailable")
     if not live:
         for name, path in journals().items():
-            rows.append(row("journal-"+name,name,"Campaign","recorded",iso(path.stat().st_mtime),"Campaign"))
+            rows.append(row("journal-"+name,name,journal_profile(path),"recorded",iso(path.stat().st_mtime),"Campaign"))
     return dict(runs=rows,alerts=alerts)
 
 
@@ -202,7 +204,7 @@ def detail(key:str):
                 steps.append(step(view.get("title",f"Step {i}"),str(i),"recorded",view.get("summary",""),
                     state=state,output=state,metrics=view.get("metrics",{}),presentation=view.get("presentation",{}),
                     total=view.get("total"),files=view.get("files",[])))
-        return safe(dict(id=key,title=key[8:],profile="Campaign",loops=[dict(title=key[8:],steps=steps)]))
+        return safe(dict(id=key,title=key[8:],profile=journal_profile(path),loops=[dict(title=key[8:],steps=steps)]))
     if "~" in key:
         return extension(key,"explorer.detail")
     raise HTTPException(404,'Run unavailable')
@@ -220,6 +222,18 @@ def extensions():
         yield f"provider{i}", plugin
 
 
+def journal_profile(path):
+    import sqlite3
+    from contextlib import closing
+    try:
+        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+            row=db.execute("""select json_extract(state,'$._view.profile') from evidence
+                where json_type(state,'$._view.profile')='text' order by step limit 1""").fetchone()
+            return row[0] if row and row[0] else "Campaign"
+    except sqlite3.Error:
+        return "Campaign"
+
+
 def journals():
     import os
     root = Path(os.environ.get("RESEARCHER_JOURNALS","dev/journals")).resolve()
@@ -231,7 +245,15 @@ def extension(key, method, **params):
     for prefix, plugin in extensions():
         if plugin and prefix == source and re.fullmatch(r"[\w.-]+",name):
             try:
-                return safe(plugin.call(method, key=name, **params))
+                data=safe(plugin.call(method,key=name,**params))
+                if method=="explorer.detail":
+                    if data.get("projection")=="history":
+                        return timeline(key,[(None,data["profile"],data["title"],item) for item in data["snapshots"]])
+                    if data.get("projection")=="execution":
+                        view=execution(data["job"],data["events"],local=False)
+                        data={**view,"title":data["title"],"profile":data["profile"]}
+                    data["id"]=key
+                return data
             except (ValueError,RuntimeError):
                 break
     raise HTTPException(404,"Unavailable evidence")

@@ -28,16 +28,20 @@ function filters(){
 }
 function list(){
  const search=$('filter').value.trim().toLowerCase(),year=$('years').value
+ const profile=$('profiles').value
+ const available=rows.some(r=>(!profile||r.profile===profile)&&Number.isFinite(r.record?.primary_metric_value))
+ $('metricRange').hidden=!available
  const hits=rows.filter(r=>{
-  const m=r.record,auc=m?.primary_metric_name?.toLowerCase().includes('auc')?m.primary_metric_value:null
+  const m=r.record,value=m?.primary_metric_value
   return (!$('source').value||r.kind===$('source').value)&&(!$('status').value||tone(r.status)===$('status').value)
    &&(!$('profiles').value||r.profile===$('profiles').value)&&(!year||(r.years||[r.last?.slice(0,4)]).includes(year))
-   &&(!$('multi').checked||r.count>1)&&(!$('minAuc').value||auc!=null&&auc>=+$('minAuc').value)
-   &&(!$('maxAuc').value||auc!=null&&auc<=+$('maxAuc').value)
-   &&[r.title,r.profile,r.id,r.subtitle,m?.dataset,m?.detector,m?.experiment_id].join(' ').toLowerCase().includes(search)
+   &&(!$('multi').checked||r.count>1)&&(!available||!$('minMetric').value||Number.isFinite(value)&&value>=+$('minMetric').value)
+   &&(!available||!$('maxMetric').value||Number.isFinite(value)&&value<=+$('maxMetric').value)
+   &&[r.title,r.profile,r.id,r.subtitle,...Object.values(m?.display_fields||{}),m?.experiment_id].join(' ').toLowerCase().includes(search)
  })
  $('count').textContent=hits.length
  $('list').innerHTML=hits.slice(0,cap).map(r=>'<button class="run" data-id="'+esc(r.id)+'" aria-current="'+(r.id===active?.id)+'"><span class="line"><span class="kind">'+esc(r.kind)+'</span><time>'+date(r.last,true)+'</time></span><strong>'+esc(cut(friendly(r.title),110))+'</strong><span class="line"><span class="elide">'+esc(r.profile)+(r.count>1?' · '+r.count+' loops':'')+'</span>'+pill(r.status)+'</span></button>').join('')+(hits.length>cap?'<button id="more">Show more runs</button>':hits.length?'':'<p>No matches. Try fewer filters.</p><button id="reset">Reset filters</button>')
+ return hits
 }
 function merge(){
  const live=r=>r.status==='running'?2:tone(r.status)==='live'?1:0
@@ -46,7 +50,7 @@ function merge(){
  $('alerts').innerHTML=Object.values(warnings).flat().map(w=>'<div class="warn">'+esc(w)+'</div>').join('')
  $('sync').textContent=loading?'Loading sources…':'Updated '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
  const wanted=target.get('run'),match=rows.find(r=>r.id===wanted)
- if(!active&&(match||!wanted&&rows.length||!loading&&rows.length)){
+ if(!active&&!$('profiles').value&&(match||!wanted&&rows.length||!loading&&rows.length)){
    if(wanted&&!match)$('alerts').innerHTML+='<div class="warn">The linked run was not found.</div>'
    openRun(match||rows[0],false,!!match)
  }else if(!loading&&!rows.length)$('heading').textContent='No runs available'
@@ -91,6 +95,8 @@ function headingText(title){
 }
 async function openRun(r,focus=true,deep=false){
  const n=++serial
+ previewSerial++;$('preview').close();$('fileBody').replaceChildren()
+ $('recordButton').hidden=$('askButton').hidden=true
  active=r;run=null;loop=index=0;view='evidence';follow=!deep
  $('inspector').hidden=$('ask').hidden=$('toolbar').hidden=$('pipeline').hidden=q('.journey').hidden=true
  $('copy').hidden=false;$('overview').innerHTML='';$('subtitle').textContent='Loading evidence…'
@@ -298,13 +304,13 @@ function friendly(title){return String(title||'')}
 function meta(s,k){return s.presentation?.columns?.[k]||{}}
 function condition(k){return current().map(s=>meta(s,k).label||Object.values(s.presentation?.columns||{}).find(c=>c.series===k)?.label).find(Boolean)||String(k)}
 function series(s,k){return meta(s,k).series||k}
-function format(s,v){return s.total?percent(v,s.total):String(v)+(s.presentation?.unit||'')}
+function format(s,v){return s.total?percent(v,s.total):s.presentation?.format==='ratio'?percent(v,1):String(v)+(s.presentation?.unit||'')}
 function trends(){
  const trials=current().map((s,i)=>({...s,i})).filter(s=>Object.keys(s.metrics||{}).length&&s.presentation?.trend!==false)
  if(trials.length<2)return ''
  const keys=Object.keys(trials[0].metrics).map(k=>series(trials[0],k))
  const points=trials.map(s=>Object.fromEntries(Object.entries(s.metrics).map(([k,v])=>[series(s,k),v])))
- const common=keys.filter(k=>points.every(p=>k in p))
+ const common=[...new Set(keys)].filter(k=>points.every(p=>k in p))
  if(!common.length)return ''
  const key=common[0]
  return '<section class="trend"><div class="line"><h3>Across trials</h3><label><span class="sr">Choose condition</span><select id="series">'+common.map(k=>'<option value="'+esc(k)+'">'+esc(condition(k))+'</option>').join('')+'</select></label></div><div id="points"></div><small>Each point opens its trial.</small></section>'
@@ -316,7 +322,7 @@ function drawTrend(){
  $('points').innerHTML=items.map(s=>{
   const match=Object.keys(s.metrics).find(k=>series(s,k)===key)
   const score=esc(format(s,s.metrics[match]))
-  const width=s.total?percent(s.metrics[match],s.total):'0%'
+  const width=s.total?percent(s.metrics[match],s.total):s.presentation?.format==='ratio'?percent(s.metrics[match],1):'0%'
   return '<button data-jump="'+s.i+'" aria-current="'+(s.i===index)+'"><small>'+esc(s.title.replace('Verify ',''))+'</small><b>'+score+'</b><span class="meter"><i style="width:'+width+'"></i></span></button>'
  }).join('')
  $('series').onchange=drawTrend
@@ -356,9 +362,9 @@ function explain(k){return guides.find(([r])=>r.test(k))?.[1]||'Supporting infor
 function describe(name){return current().map(s=>meta(s,name).description).find(Boolean)||'Saved evidence'}
 function artifacts(s){
  let entries=Object.entries(s.groups||{}).map(([name,value])=>({name,value,description:explain(name)}))
- for(const [k,v] of Object.entries(s.output||{}))if(k!=='total')entries.push({name:label(k),value:v,description:k==='correct'?'Number of questions answered correctly by each condition.':k==='mlflow_run_id'?'The tracking identifier for the published run.':explain(k)})
+ for(const [k,v] of Object.entries(s.output||{}))if(k!=='total')entries.push({name:label(k),value:v,description:k==='mlflow_run_id'?'The tracking identifier for the published run.':explain(k)})
  if(s.state?.events?.length)entries.push({name:'Execution events',description:explain('events'),value:s.state.events})
- return entries.concat((s.files||[]).map(f=>({...f,description:describe(f.name)})))
+ return entries.concat((s.files||[]).map(f=>({...f,description:f.description||describe(f.name)})))
 }
 function previous(){
  if(index)return current()[index-1]
@@ -382,10 +388,12 @@ function table(s){
  const prior=current().slice(0,index).reverse().find(x=>x.total===s.total&&Object.keys(x.metrics||{}).length&&x.presentation?.trend!==false)
  const old=new Map(Object.entries(prior?.metrics||{}).map(([k,v])=>[series(prior,k),v]))
  const lines=scores.map(([k,v])=>{
-   const prev=old.get(series(s,k)),delta=prev==null?'—':((v-prev)*(s.total?100/s.total:1)).toFixed(3)
+   const prev=old.get(series(s,k)),delta=prev==null?'—':((v-prev)*(s.total?100/s.total:s.presentation?.format==='ratio'?100:1)).toFixed(3)
    const name=esc(meta(s,k).label||k)
-   const link=s.files?.some(f=>f.name===k)?'<button class="link" title="'+esc(describe(k))+'" data-file="'+esc(k)+'">'+name+'</button>':name
-   const bar=s.total?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,v*100/s.total))+'%"></i></div>':''
+   const file=meta(s,k).file||k
+   const link=s.files?.some(f=>f.name===file)?'<button class="link" title="'+esc(describe(k))+'" data-file="'+esc(file)+'">'+name+'</button>':name
+   const denominator=s.total||(s.presentation?.format==='ratio'?1:0)
+   const bar=denominator?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,v*100/denominator))+'%"></i></div>':''
    return '<tr><td>'+link+'</td><td>'+bar+'</td><td>'+esc(format(s,v))+'</td><td>'+esc(v)+(s.total?'/'+esc(s.total):'')+'</td><td>'+delta+'</td></tr>'
  })
  return '<h3>'+esc(s.presentation?.title||'Metrics')+'</h3>'+note(s.presentation?.guide||'Select a linked metric for evidence.')+
@@ -411,7 +419,7 @@ function detail(s){
  }else if(view==='files'){
    html=files.length?note('Saved at '+s.title+'. Select an artifact for its contents.')+'<label class="sr" for="artifactFilter">Find artifacts</label><input type="search" id="artifactFilter" placeholder="Find an artifact">'+files.map((f,i)=>'<button class="artifactRow" data-art="'+i+'"><b>'+esc(f.name)+' ↗</b><span>'+esc(f.description)+'</span></button>').join(''):note('No artifacts were attached to this stage.')
  }else{
-   const summary=s.summary||'No outcome was saved.'
+   const summary=s.summary||(Object.keys(s.metrics||{}).length?'Recorded metrics':files.length?'Saved evidence':'No outcome was saved.')
    html='<p class="summary">'+esc(s.status==='failed'?String(summary).slice(-520):cut(summary,520))+'</p>'+(String(summary).length>520?section('Full summary',raw(summary)):'')
    if(s.status==='pending')html+=note('No output yet.')
    if(s.output?.decision||s.output?.director_decision||s.state?.director_decision){
@@ -421,8 +429,8 @@ function detail(s){
    html+=progress(s)
    if(s.state?.events)html+=s.state.events.map(e=>'<div class="event">'+pill(e.state)+'<span>'+esc(e.message)+'</span><small>'+date(e.at)+'</small></div>').join('')
    html+=table(s)
-   if(s.stage==='protocol')html+=section('Model and evaluation settings',raw(state))
-   const evidence=files.filter(f=>!f.file&&f.name!=='Execution events'&&f.name!=='Correct')
+   if(s.presentation?.settings)html+=section(s.presentation.settings,raw(state))
+   const evidence=files.filter(f=>!f.file&&f.name!=='Execution events')
    if(evidence.length)html+='<h3>Saved evidence</h3>'+evidence.map((f,i)=>section(f.name,note(f.description)+values(f.value),false,'step'+i)).join('')
    if(!evidence.length&&!s.total&&!s.state?.events?.length&&Object.keys(state).length)html+=section('Recorded fields',raw(state))
  }
@@ -451,7 +459,7 @@ async function preview(f){
    $('payload').innerHTML='<button id="saveFile">Download JSON</button>'+(f.kind==='predictions'?'<label><input type="checkbox" id="errorsOnly"> Incorrect only</label><div id="answers"></div>':values(value))
    $('saveFile').onclick=()=>download(value,f.file||'artifact.json')
    if(f.kind==='predictions'){
-     const draw=()=>{$('answers').innerHTML=value.filter(x=>!$('errorsOnly').checked||!x.correct).map(x=>'<article class="question"><b>'+esc(x.id)+' · '+(x.correct?'Correct':'Incorrect')+'</b><p>'+esc(x.question)+'</p>Expected <b>'+esc(x.expected)+'</b> · Generated <code>'+esc(x.generated)+'</code></article>').join('')||note('No incorrect answers.')}
+     const draw=()=>{$('answers').innerHTML=value.filter(x=>!$('errorsOnly').checked||!x.correct).map(x=>'<article class="question"><b>'+esc(x.id)+' · '+(x.correct?'Correct':'Incorrect')+'</b><p>'+esc(x.question??'Question not recorded')+'</p>Expected <b>'+esc(x.expected??'Not recorded')+'</b> · Generated <code>'+esc(x.generated??x.text??'Not recorded')+'</code></article>').join('')||note('No incorrect answers.')}
      $('errorsOnly').onchange=draw;draw()
    }
  }catch{$('payload').textContent='Artifact missing or unavailable on this host.'}
@@ -462,7 +470,23 @@ function reset(){
  cap=80;list()
 }
 $('clear').onclick=reset
-q('.filters').oninput=()=>{cap=80;list()}
+q('.filters').oninput=e=>{
+ cap=80
+ if(e.target.id==='profiles'){
+   $('minMetric').value=$('maxMetric').value=''
+   const hits=list()
+   if(e.target.value&&active?.profile!==e.target.value){
+     if(hits.length)openRun(hits[0],false)
+     else {
+       serial++;active=run=null;target=new URLSearchParams()
+       history.replaceState(null,'',location.pathname+location.search)
+       $('inspector').hidden=$('toolbar').hidden=$('pipeline').hidden=$('ask').hidden=q('.journey').hidden=$('copy').hidden=true
+       $('origin').textContent=e.target.value;$('heading').textContent='No matching runs'
+       for(const id of ['subtitle','overview','detail','flow','answer'])$(id).replaceChildren()
+     }
+   }
+ }else list()
+}
 $('list').onclick=e=>{
  const b=e.target.closest('button')
  if(!b)return
@@ -513,7 +537,8 @@ setInterval(async()=>{
  polling=true
  try{
   const res=await get('/workspace/runs?live=true')
-  sources.workspace=[...res.runs,...(sources.workspace||[]).filter(r=>r.kind!=='Execution')]
+  const ids=new Set(res.runs.map(r=>r.id))
+  sources.workspace=[...res.runs,...(sources.workspace||[]).filter(r=>r.kind!=='Execution'&&!ids.has(r.id))]
   const r=res.runs.find(r=>r.id===active?.id)
   if(r&&run&&(active.last!==r.last||follow&&r.status==='running')){
     const n=serial,data=await get('/workspace/runs/'+r.id)

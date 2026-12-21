@@ -19,7 +19,7 @@
 <label>Profile<select id="profiles"><option value="">All profiles</option></select></label>
 <label>Year<select id="years"><option value="">All years</option></select></label>
 <label><input type="checkbox" id="multi"> Multiple loops only</label>
-<div class="pair"><label>Min AUC<input id="minAuc" type="number" min="0" max="1" step=".001"></label><label>Max AUC<input id="maxAuc" type="number" min="0" max="1" step=".001"></label></div>
+<div class="pair" id="metricRange"><label>Min metric<input id="minMetric" type="number" step="any"></label><label>Max metric<input id="maxMetric" type="number" step="any"></label></div>
 <button id="clear">Clear filters</button></details></div>
 <div id="list" aria-label="Research runs"><p>Loading runs…</p></div></aside>
 <main class="content" id="main">

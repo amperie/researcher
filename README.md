@@ -8,6 +8,8 @@ Researcher turns a question into a series of experiments. It keeps the evidence,
 
 The **scientific director** reviews the evidence and recommends what to do next. It can send a parameter change back to testing, close an unpromising branch, or request fresh research. The framework checks each decision against the campaign’s limits and stopping rules.
 
+![Example workflow with the scientific director routing work back to ideation and implementation](docs/screenshots/workflow.png)
+
 **Profiles** let you adapt the workflow to your field. Choose the steps, prompts, and models for each role. OpenAI and Anthropic models are built in. Custom providers can bring other models, data sources, and experiment tools into the workflow.
 
 ## Follow a campaign

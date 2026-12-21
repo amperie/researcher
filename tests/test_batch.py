@@ -52,3 +52,21 @@ print(json.dumps({'value':42}))""")
     assert run(spec,db)=={'value':42}
     save('hosts.json',{})
     with pytest.raises(ValueError):run(spec,db)
+
+
+def test_campaign_scope_and_dependency_retry(tmp_path,monkeypatch):
+    from researcher.execution.sdk import Researcher
+    from researcher.execution.lineage import campaign
+    from types import SimpleNamespace
+    sdk=Researcher(tmp_path,adapter=SimpleNamespace(catalog={'fit':{}},plan=lambda spec:['run']))
+    monkeypatch.delenv('RESEARCHER_CAMPAIGN_ID',raising=False)
+    token=campaign.set('alpha')
+    try:
+        parent=sdk.submit('fit')
+    finally:
+        campaign.reset(token)
+    child=sdk.submit('fit',after=parent,request_id='child')
+    assert child.status()['request']['campaign_id']=='alpha'
+    assert sdk.submit('fit',after=parent,request_id='child').id==child.id
+    assert 'campaign_id' not in sdk.submit('fit').status()['request']
+    with pytest.raises(ValueError):sdk.submit('fit',campaign_id='bad/path')

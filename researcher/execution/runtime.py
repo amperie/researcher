@@ -90,6 +90,8 @@ class Scheduler:
         result={}
         try:
             command=self.adapter.command(j,info)
+            if j['request'].get('campaign_id'):
+                command['env']={**command.get('env',{}),'RESEARCHER_CAMPAIGN_ID':j['request']['campaign_id']}
             args=[sys.executable,'-u',str(GUARD)]
             if 'ssh' in config:
                 code=base64.b64encode(GUARD.read_bytes()).decode()

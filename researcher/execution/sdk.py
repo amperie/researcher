@@ -10,6 +10,7 @@ from typing import Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
+from .lineage import current_campaign
 from .queue import Queue
 from .runtime import Scheduler
 
@@ -26,6 +27,7 @@ class Submit(BaseModel):
     host:str|None=Field(default=None,min_length=1)
     priority:int=Field(default=0,ge=-100,le=100)
     retries:int=Field(default=1,ge=0,le=3)
+    campaign_id:str|None=Field(default=None,pattern=r"^[a-zA-Z0-9_.:-]{1,192}$")
     after:str|None=Field(default=None,pattern=r'^[a-f0-9]{32}$')
 
 
@@ -125,11 +127,11 @@ class Researcher:
         return Job(job_id,self)
 
     def submit(self,task:str,*,mode:Literal['smoke','full']='smoke',host:str|None=None,
-               priority:int=0,retries:int=1,after:Job|str|None=None,request_id:str|None=None)->Job:
+               priority:int=0,retries:int=1,after:Job|str|None=None,request_id:str|None=None,campaign_id:str|None=None)->Job:
         if isinstance(after,Job):
             if after._owner.folder!=self.folder:raise ValueError('Dependency belongs to another queue')
             after=after.id
-        request=Submit(task=task,mode=mode,host=host,priority=priority,retries=retries,after=after,
+        request=Submit(campaign_id=current_campaign() if campaign_id is None else campaign_id,task=task,mode=mode,host=host,priority=priority,retries=retries,after=after,
                        request_id=uuid4().hex if request_id is None else request_id)
         return self.submit_request(request)
 
@@ -139,6 +141,7 @@ class Researcher:
         if host is not None and host not in self.hosts:raise ValueError('Unknown host')
         if task not in self.adapter.catalog:raise ValueError('Unknown task')
         spec=request.model_dump()
+        if not spec['campaign_id']:spec.pop('campaign_id')
         stages=self.adapter.plan(spec)
         if not stages or len(set(stages))!=len(stages):raise ValueError('Invalid stage plan')
         record=self._queue.submit(spec,stages)

@@ -25,6 +25,7 @@ APP_ROOT = Path(__file__).resolve().parent
 STATIC_ROOT = APP_ROOT / "static"
 
 from navigator.routes import install
+from navigator.archive import identity
 from web.progress import router
 
 app = FastAPI(title="Researcher workspace", version="1.0.0")
@@ -43,7 +44,11 @@ def api_runs(
     profile: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> dict:
-    return {"runs": list_run_summaries(profile_name=profile, limit=limit)}
+    rows = list_run_summaries(profile_name=profile, limit=limit)
+    for r in rows:
+        if r.get("root_run_family_id") and r.get("profile_name"):
+            r["family_key"] = identity(r["profile_name"], r["root_run_family_id"])
+    return {"runs": rows}
 
 
 @app.get("/api/runs/{profile_name}/{record_id}")

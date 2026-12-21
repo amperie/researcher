@@ -62,7 +62,7 @@ class Batch:
         json.dumps(obj,allow_nan=False)
         return dict(host=j['host'],device=j.get('device','cpu'),output=obj)
 
-def dispatch(folder,hosts,jobs):
+def dispatch(folder,hosts,jobs,*,campaign_id=None):
     batch=Batch(folder,hosts,jobs)
     folder.mkdir(parents=True,exist_ok=True)
     q=Queue(folder/'queue.db')
@@ -70,6 +70,7 @@ def dispatch(folder,hosts,jobs):
     ids={}
     for name,j in jobs.items():
         request=dict(task=name,request_id=name,host=j['host'],priority=0,retries=j.get('retries',0),plan=key)
+        if campaign_id:request['campaign_id']=campaign_id
         job=q.submit(request,['run'])
         ids[name]=job['id']
         if job['state']=='failed':q.change(job['id'],'resume')

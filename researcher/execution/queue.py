@@ -50,14 +50,16 @@ class Queue:
 
     def submit(self, request, stages):
         with self.transaction() as db:
+            if request.get('after'):
+                parent=self.read(db,request['after'])['request'].get('campaign_id')
+                if parent and not request.get('campaign_id'):
+                    request={**request,'campaign_id':parent}
             row = db.execute("SELECT data FROM jobs WHERE request_id=?", (request['request_id'],)).fetchone()
             if row:
                 old = json.loads(row[0])
                 if old['request'] != request:
                     raise Conflict("request_id reused with different parameters")
                 return old
-            if request.get('after'):
-                self.read(db, request['after'])
             job = uuid4().hex
             created = time.time()
             db.execute("INSERT INTO jobs(id,request_id,created) VALUES(?,?,?)", (job,request['request_id'],created))

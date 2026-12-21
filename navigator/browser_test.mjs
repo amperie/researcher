@@ -25,7 +25,15 @@ try {
 
 
  await until("document.querySelector('[data-id=journal-example]')")
- await evaluate("document.querySelector('[data-id=journal-example]').click()")
+ await evaluate("document.querySelector('#treeMode').click();document.querySelector('[data-id=journal-example]').click()")
+ await until("document.querySelector('#heading .objectIcon')&&document.querySelector('#series')")
+ assert.ok(await evaluate("new Set(['Campaign','Execution','Trial','Study','Plan','Archive','Record'].map(objectIcon)).size===7"))
+ assert.ok(await evaluate("document.querySelector('[data-id=journal-example] .kind svg path').getAttribute('d')===glyphs.Campaign"))
+ await evaluate("document.querySelector('[data-id=journal-example-trial-1]').click()")
+ await until("document.querySelector('#stepHeader h2 svg path')?.getAttribute('d')===glyphs.Trial")
+ assert.ok(await evaluate("index===0&&loop===0"))
+ await evaluate("document.querySelector('#allMode').click()")
+ assert.ok(await evaluate("!document.querySelector('#list details')&&document.querySelectorAll('#list .run').length>=4"))
  await until("document.querySelector('#series')")
  await evaluate("document.querySelector('#points button').click()")
  await until("document.querySelector('[data-file]')")

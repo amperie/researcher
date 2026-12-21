@@ -84,6 +84,7 @@
       const summary = state.detail.run.summary;
       const record = state.detail.run.record;
       document.getElementById("runTitle").textContent = summary.proposal_name || record.title || record.record_id;
+      document.getElementById("runTitle").insertAdjacentHTML("afterbegin", objectIcon("Record"));
       document.getElementById("runSubtitle").textContent = `${state.detail.profile_name} · ${summary.experiment_id || record.record_id} · ${summary.created_at || ""}`;
       document.getElementById("runChips").innerHTML = [
         ...Object.entries(summary.display_fields || {}).map(([k,v])=>chip(k+" · "+v)),

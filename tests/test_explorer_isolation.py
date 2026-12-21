@@ -68,3 +68,19 @@ def test_provider_detail(monkeypatch):
     assert a['loops'][0]['steps'][0]['files'][0]['name']=='a'
     assert (b['profile'],b['id'])==('beta','example~history')
     assert b['loops'][0]['steps'][0]['output']=={'value':12}
+
+
+def test_provider_campaign_links_and_trials():
+    from web.progress import provider_row
+    stages=['research','ideate','implement','prepare_experiment','execute_experiment','evaluate','director']
+    events=[dict(stage=s,date='2026',writes=[],state={'trial_context':{'id':'t1'}}) for s in stages]
+    def campaign(source):
+        return provider_row(source,dict(id='history-1',title='Study',kind='Research',status='recorded',
+            last='2026',profile='alpha',campaign_ids=['shared'],events=events))
+    first,second=campaign('one'),campaign('two')
+    assert first['coverage']=='full' and first['campaign_ids']==['shared']
+    trial,=first['trials']
+    assert trial['parent']==first['id'] and trial['step']==4
+    assert second['trials'][0]['id']!=trial['id']
+    linked=provider_row('one',dict(id='result',links=[dict(id='history-1')]))
+    assert linked['links'][0]['id']==first['id']

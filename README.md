@@ -1,45 +1,25 @@
 # Researcher
 
-Run a local experiment, compare it with a baseline, inspect the evidence and resume a partially completed campaign. Python 3.12+ is sufficient for the CLI and SDK. No keys, external services or installed plugins are needed for the two included campaigns.
+Researcher keeps a question, the experiments that test it, and the decisions that follow in one place. A **campaign** groups related work. A **trial** records one attempt. The **Experiment explorer** lets you follow either.
 
-## From a checkout
+## Follow a campaign
 
-```sh
-python -m researcher examples/mae.json --db dev/journals/example.db --limit 1
-python -m researcher examples/mae.json --db dev/journals/example.db
-python -m researcher examples/rmse.json --db dev/journals/rmse.db
-```
+In **Campaign tree**, expand **Runs & records** to see individual trials. Choose **All Runs** for a chronological view, or filter by profile, machine, and status.
 
-Both examples fit a straight line on 80 synthetic samples and compare it with a constant on 120 independent samples across three seeds. They measure mean absolute error and root mean square error respectively. The review step records a follow-up question. Each database holds one campaign. Use a new database for a new run.
+In the example below, a straight line competes with a constant prediction on three independently generated datasets. The review reports three wins. Select a point under **Across trials** to check what counted as a win.
 
-## From another project
+![Campaign tree with three trials and their shared review](docs/screenshots/campaign.png)
 
-Install the SDK with `python -m pip install /path/to/researcher`. The wheel includes the SDK and CLI. The optional graph, explorer, example campaigns and developer tools run from a checkout.
+## Check the evidence
 
-```python
-from researcher import run
-result = run("/path/to/project/campaign.json", "evidence.db")
-```
+Trial 12 compares both predictions on 120 unseen samples. The line’s mean absolute error was **0.117**, compared with **0.949** for the constant. Lower is better. Open **Artifacts** to inspect individual predictions, or **Changes** to see what the trial added.
 
-Non-Python clients can start the CLI and read the JSON result on stdout. See [the wire contract](docs/providers.md) for writing a provider in any language or attaching existing code.
+![Trial 12 showing the measured errors for both models](docs/screenshots/trial.png)
 
-## Optional graph, explorer and tests
+## Choose a workflow
 
-```sh
-uv venv --python 3.12
-uv pip install -e ".[graph,test]"
-uv run --no-sync python -m pytest tests navigator
-uv run --no-sync python -m web
-```
+- **Explore an idea.** Brainstorm alternatives, challenge assumptions, and turn a promising idea into a proposal.
+- **Run a comparison.** A profile supplies the methods and measures for a particular field. A model researcher might test whether activation patterns predict unreliable answers. A trading researcher might compare an entry rule with and without a market filter across successive time periods.
+- **Decide what to try next.** In campaigns with a scientific director, select a decision to read its reasoning. The director can request more research, revise an implementation, repeat validation, or close a branch. A proposed next step still needs a recorded result.
 
-Open http://127.0.0.1:8090 to compare trials, inspect state changes and download evidence. The explorer reads local SQLite journals from `dev/journals` or `RESEARCHER_JOURNALS`. For a browser smoke test, create the example journal above and run `node navigator/browser_test.mjs` with Node 22 and Edge or CHROME_BIN set to your browser executable.
-
-The optional graph CLI is `python main.py --help`. It supports iterative proposals, code generation, validation, execution, memory, director decisions and recovery. Set RESEARCHER_PROFILES to directories of trusted YAML profiles or RESEARCHER_PROVIDER to a manifest that supplies catalog and profile. Run `python main.py --list-profiles` and `python main.py --profile NAME --list-nodes` before starting a graph. Service-backed stages need the credentials and infrastructure specified by their profile.
-
-## Trust and contributions
-
-Providers run as the current user and inherit the environment. Review manifests, executable code, profiles and generated programs before use. Run research that generates code in an isolated environment with limited credentials. Keep the explorer on loopback. Journals and logs may contain sensitive data. Keep them outside source control.
-
-Use synthetic fixtures for tests. Do not commit local configuration, research outputs, credentials or third-party plugins. Report security concerns privately to the maintainer.
-
-See [scheduled campaign steps](docs/scheduling.md) for local and SSH jobs, GPU allocation and recovery.
+[Campaign examples](examples/) · [Developer guide](docs/getting-started.md) · [Provider interface](docs/providers.md)

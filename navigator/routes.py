@@ -4,7 +4,7 @@ from fastapi import FastAPI, HTTPException
 
 from pydantic import BaseModel, Field
 
-from .archive import collect
+from .archive import collect, workflow_coverage
 
 class Question(BaseModel):
     question: str = Field(min_length=1,max_length=600)
@@ -39,7 +39,8 @@ def install(app,loader=collect,answer=answer_model):
         rows=[]
         for f in archive(refresh).values():
             dates=sorted(s["date"] for l in f["loops"] for s in l["steps"] if s["date"])
-            rows.append(dict(id=f["id"],title=safe(f["title"]),profile=f["profile"],count=len(f["loops"]),years=sorted({d[:4] for d in dates}),last=dates[-1] if dates else ""))
+            coverage=workflow_coverage(s for loop in f['loops'] for s in loop['steps'])
+            rows.append(dict(id=f["id"],coverage=coverage,title=safe(f["title"]),profile=f["profile"],count=len(f["loops"]),years=sorted({d[:4] for d in dates}),last=dates[-1] if dates else ""))
         return dict(runs=sorted(rows,key=lambda r:r["last"],reverse=True),alerts=app.state.alerts)
 
     @app.get("/runs/{key}")

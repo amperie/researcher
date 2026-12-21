@@ -361,7 +361,12 @@ def run_pipeline_graph(
         initial_state.get("campaign_id"),
     )
     try:
-        final_state = graph.invoke(initial_state)
+        from researcher.execution.lineage import campaign
+        token = campaign.set(initial_state.get('campaign_id') or initial_state.get('root_run_family_id'))
+        try:
+            final_state = graph.invoke(initial_state)
+        finally:
+            campaign.reset(token)
         if profile.get("scientific_research"):
             save_snapshot = load_adapter(profile).save_snapshot
             final_state["scientific_state"] = save_snapshot(profile, final_state, "loop_complete", terminal=True)

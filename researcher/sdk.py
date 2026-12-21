@@ -39,9 +39,13 @@ class Plugin:
         if method not in self.methods:
             raise ValueError(f"Unknown method {method}")
         request = dict(api="researcher/1", method=method, params=params)
+        from .execution.lineage import current_campaign
+        env = {**os.environ, "PYTHONIOENCODING":"utf-8"}
+        if campaign_id := current_campaign():
+            env["RESEARCHER_CAMPAIGN_ID"] = campaign_id
         result = subprocess.run(self.command, cwd=self.root, input=encode(request),
                                 capture_output=True, encoding="utf-8", timeout=self.timeout,
-                                env={**os.environ, "PYTHONIOENCODING":"utf-8"})
+                                env=env)
         if result.returncode:
             raise RuntimeError(f"{method} exited with {result.returncode}")
         reply = json.loads(result.stdout)
@@ -98,7 +102,7 @@ def run(campaign, db, *, limit=None):
             if 'reduce' in step:
                 from .execution.batch import dispatch
                 folder=Path(str(db)+'.jobs')/extra['run_id']/str(i)
-                outputs=dispatch(folder,hosts,patch['jobs'])
+                outputs=dispatch(folder,hosts,patch['jobs'],campaign_id=extra['run_id'])
                 patch=providers[step['provider']].call(step['reduce'],state=state,config=step.get('config',{}),
                     step=i,campaign=key,outputs=outputs,**extra)
             if not isinstance(patch, dict):

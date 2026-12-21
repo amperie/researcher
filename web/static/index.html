@@ -1,15 +1,16 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,"><title>Researcher · Experiments</title>
+<link rel="icon" type="image/svg+xml" href="/static/director.svg"><title>Researcher · Experiments</title>
 <link rel="stylesheet" href="/static/records.css"><link rel="stylesheet" href="/static/workspace.css">
 </head><body>
 <header class="top">
-<div class="brand"><svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><path d="M8 8v20M8 18h9l10-10M17 18l10 10" stroke="#6de2c9" fill="none" stroke-width="2.5"/><g fill="#a3f7e4"><circle cx="8" cy="8" r="4"/><circle cx="8" cy="28" r="4"/><circle cx="27" cy="8" r="4"/><circle cx="27" cy="28" r="4"/></g></svg>Researcher</div>
+<div class="brand"><img src="/static/director.svg" width="32" height="32" alt="">Researcher</div>
 <span class="topTitle">Experiment explorer</span>
 <nav><span id="sync" role="status">Connecting…</span><button id="refresh">↻ Refresh</button><button id="tools">System</button></nav></header>
 <div class="workspace"><aside class="library">
 <div class="filters">
 <div class="line"><h2>Runs</h2><span class="count" id="count"></span></div>
+<div id="runModes" role="group" aria-label="Browse runs"><button id="treeMode" aria-pressed="true">Campaign tree</button><button id="allMode" aria-pressed="false">All Runs</button></div>
 <label class="search"><span class="sr">Find runs</span><input type="search" id="filter" placeholder="Search runs and profiles"></label>
 <div class="pair">
 <label><span class="sr">Source</span><select id="source"><option value="">All sources</option><option>Execution</option><option>Study</option><option>Research</option><option>Archive</option><option>Record</option></select></label>
@@ -17,6 +18,8 @@
 </div>
 <details id="filters"><summary>More filters</summary>
 <label>Profile<select id="profiles"><option value="">All profiles</option></select></label>
+<label>Campaign<select id="campaignFilter"><option value="">All campaigns</option></select></label>
+<label>Machine<select id="machine"><option value="">All machines</option></select></label>
 <label>Year<select id="years"><option value="">All years</option></select></label>
 <label><input type="checkbox" id="multi"> Multiple loops only</label>
 <div class="pair" id="metricRange"><label>Min metric<input id="minMetric" type="number" step="any"></label><label>Max metric<input id="maxMetric" type="number" step="any"></label></div>

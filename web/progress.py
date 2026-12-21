@@ -13,7 +13,7 @@ except ModuleNotFoundError as exc:
     def home():return Path.home()/'.researcher-execution'
 from core.graph.history import safe
 from researcher.storage import runtime_path
-from navigator.archive import identity,label,ROOT
+from navigator.archive import identity,label,ROOT,workflow_coverage
 
 router=APIRouter(prefix='/workspace')
 
@@ -130,6 +130,23 @@ def execution(j,events,*,local=True):
                 job=j,loops=[dict(title=j['request']['request_id'],steps=steps)])
 
 
+def campaign_trials(key,loops,profile):
+    attempts={}
+    for l,part in enumerate(loops):
+        for i,event in enumerate(part['steps']):
+            if event['stage'] not in ('prepare_experiment','execute_experiment'):continue
+            trial=event['state'].get('trial_context') or {}
+            uid=trial.get('id')
+            if not uid or event['status']=='blocked':continue
+            number=attempts[uid]['number'] if uid in attempts else len(attempts)+1
+            title=trial.get('name') or 'Trial '+str(number)
+            status=event['status']
+            if event['stage']=='prepare_experiment' and status=='succeeded':status='prepared'
+            attempts[uid]=row(key+'-trial-'+identity(uid),title,profile,status,event['date'],'Trial',
+                              parent=key,loop=l,step=i,subtitle=str(uid),number=number)
+    return list(attempts.values())
+
+
 def sdk():
     if Researcher and (home()/'queue.db').exists() and (home()/'config.json').exists():return Researcher()
 
@@ -147,6 +164,33 @@ def devices():
     return items
 
 
+def history_row(key,title,profile,status,last,items):
+    ids={e['state'].get(k) for *_,e in items for k in ('root_run_family_id','campaign_id')}
+    loops=timeline(key,items)['loops']
+    coverage=workflow_coverage(s for part in loops for s in part['steps'])
+    return row(key,title,profile,status,last,'Campaign' if coverage=='full' else 'Research',
+               coverage=coverage,campaign_ids=sorted(ids-{None,''}),count=len(loops),
+               trials=campaign_trials(key,loops,profile))
+
+
+def provider_row(source,item):
+    """Resolve links in the provider's own namespace, including trial deep links."""
+    prefix=source+"~"
+    key=prefix+item["id"]
+    if item.get("events"):
+        items=[(None,item["profile"],item["title"],e) for e in item["events"]]
+        item={**history_row(key,item["title"],item["profile"],item["status"],item["last"],items),
+              "campaign_ids":item.get("campaign_ids",[])}
+    else:
+        item={**item,"id":key}
+        if item.get("parent"):item["parent"]=prefix+item["parent"]
+        for trial in item.get("trials",[]):
+            trial.update(id=prefix+trial["id"],parent=key)
+    for link in item.get("links",[]):link["id"]=prefix+link["id"]
+    item["namespace"]=prefix
+    return safe(item)
+
+
 @router.get('/runs')
 def runs(live:bool=False):
     rows=[];alerts=[]
@@ -154,25 +198,25 @@ def runs(live:bool=False):
         client=sdk()
         for j in client.jobs(500) if client else []:
             rows.append(row('job-'+j['id'],label(j['request']['task']),j['host'] or 'Auto',j['state'],
-                iso(j['updated']),'Execution',subtitle=j['request']['request_id']))
+                iso(j['updated']),'Execution',subtitle=j['request']['request_id'],campaign_id=j['request'].get('campaign_id'),requestMode=j['request'].get('mode')))
     except Exception:alerts.append('Execution queue unavailable')
     if not live:
         for key,items in history(ROOT).items():
             _,profile,title,item=items[-1]
             failed=item.get('error') or (item['state'].get('trial_context') or {}).get('failure')
-            rows.append(row(key,title,profile,'failed' if failed else 'recorded',item['date'],'Research'))
+            rows.append(history_row(key,title,profile,'failed' if failed else 'recorded',item['date'],items))
     for source, plugin in extensions():
         try:
             data = plugin.call("explorer.runs", live=live)
             for item in data["runs"]:
                 if re.fullmatch(r"[\w.-]+",item["id"]):
-                    rows.append(safe({**item, "id":source+"~"+item["id"]}))
+                    rows.append(provider_row(source,item))
             alerts.extend(safe(data.get("alerts", [])))
         except Exception:
             alerts.append(source+" unavailable")
     if not live:
         for name, path in journals().items():
-            rows.append(row("journal-"+name,name,journal_profile(path),"recorded",iso(path.stat().st_mtime),"Campaign"))
+            rows.append(journal_row(name,path))
     return dict(runs=rows,alerts=alerts)
 
 
@@ -221,6 +265,26 @@ def extensions():
         except (ValueError,OSError):
             plugin=None
         yield f"provider{i}", plugin
+
+
+def journal_row(name,path):
+    import sqlite3
+    from contextlib import closing
+    key="journal-"+name
+    profile=journal_profile(path)
+    last=iso(path.stat().st_mtime)
+    trials=[]
+    try:
+        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+            results=db.execute("""select step,json_extract(state,'$._view.title'),
+                json_type(state,'$._view.metrics') from evidence order by step""")
+            for index,(step_id,title,metrics) in enumerate(results):
+                if metrics=='object':
+                    trials.append(row(f"{key}-trial-{step_id}",title or f"Step {step_id}",profile,
+                        "recorded",last,"Trial",parent=key,loop=0,step=index,number=len(trials)+1))
+    except sqlite3.Error:
+        pass
+    return row(key,name,profile,"recorded",last,"Campaign",coverage="journal",trials=trials)
 
 
 def journal_profile(path):

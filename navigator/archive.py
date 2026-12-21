@@ -40,6 +40,28 @@ def fields(value, prefix=""):
     elif value is not None and value != "":
         yield {"label":prefix,"text": ("Yes" if value else "No") if isinstance(value,bool) else str(value)}
 
+def workflow_coverage(events):
+    """Classify saved evidence across loops, independently of the scientific result."""
+    stages,completed=set(),set()
+    for event in events:
+        stage=str(event.get('stage','')).lower().replace(' ','_')
+        stages.add(stage)
+        if event.get('status') in (None,'succeeded','recorded') and not event.get('groups',{}).get('Errors'):
+            completed.add(stage)
+    if {'research','ideate','implement','evaluate','director'} <= completed and completed & {'execute_experiment','run_experiment'}:
+        return 'full'
+    if stages & {'implement','implementation','validate','validation','prepare_experiment','execute_experiment',
+                 'run_experiment','experiment_result','evaluate','evaluation_summary',
+                 'store_results','director','scientific_director','next_step','rank_next_steps','propose_next_steps',
+                 'submit_experiment_jobs','check_experiment_jobs','create_model','create_dataset'}:
+        return 'partial'
+    if stages & {'plan_implementation','implementation_plan','propose_experiments','proposal'}:
+        return 'planning'
+    if stages & {'research','research_summary','research_artifact','ideate','idea','refine','refined_idea'}:
+        return 'partial'
+    return 'historical'
+
+
 def identity(*parts):
     return hashlib.sha256(json.dumps(parts,default=str).encode()).hexdigest()[:24]
 
@@ -72,14 +94,16 @@ def collect(root=ROOT, mongo=True):
         except (OSError,ValueError,AttributeError):
             alerts.append(f"Could not read the {label(path.stem[6:])} checkpoint for {path.parent.name}.")
     if mongo:
-        from configs.config import get_config
         from core.utils.profile_loader import list_profiles, load_profile
+        profiles = list_profiles()
+    if mongo and profiles:
+        from configs.config import get_config
         from pymongo import MongoClient
         from pymongo.errors import PyMongoError
         try:
             with MongoClient(get_config().mongo_url,serverSelectionTimeoutMS=2500) as client:
                 client.admin.command("ping")
-                for profile in list_profiles():
+                for profile in profiles:
                     config=load_profile(profile)
                     prompts[profile]=config.get("prompts") or {}
                     cfg=config.get("storage",{})

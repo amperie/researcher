@@ -22,10 +22,157 @@ const selected=()=>current()[index]
 const route=()=>{if(active)history.replaceState(null,'','#'+new URLSearchParams({run:active.id,loop,step:index,view}))}
 function filters(){
  const opts=(id,values)=>{let el=$(id),v=el.value;el.length=1;for(const x of values)el.add(new Option(x,x));el.value=values.includes(v)?v:''}
- opts('source',[...new Set(rows.map(r=>r.kind).filter(Boolean))].sort())
+ opts('source',[...new Set(rows.map(r=>tree.groups.has(r.id)?'Campaign':r.kind).filter(Boolean))].sort())
+ opts('machine',[...new Set(rows.filter(r=>r.kind==='Execution').map(r=>r.profile))].sort())
+ const sel=$('campaignFilter'),old=sel.value
+ sel.length=1
+ for(const id of tree.groups.keys())sel.add(new Option(cut(tree.byId.get(id).title,75),id))
+ sel.value=tree.groups.has(old)?old:''
  opts('profiles',[...new Set(rows.map(r=>r.profile).filter(Boolean))].sort())
  opts('years',[...new Set(rows.flatMap(r=>r.years||[r.last?.slice(0,4)]).filter(Boolean))].sort().reverse())
 }
+const coverageNames={journal:'Journal',external:'Externally executed',full:'Full workflow',planning:'Planning only',partial:'Partial workflow',historical:'Historical'}
+const kindName=r=>tree.groups.has(r.id)?'Campaign':r.external?.length?'External results':({Study:'Standalone study',Archive:'Saved history',Plan:'Saved plan'}[r.kind]||r.kind)
+const coverageHelp={journal:'Saved steps from a campaign journal.',external:'Linked measurements were collected outside the researcher. They are not a record of generated code execution.',full:'Research, ideation, implementation, execution, evaluation and director review are recorded.',planning:'Planning outputs are saved. No later work is recorded.',partial:'Only some workflow stages are confirmed.',historical:'The available records do not establish workflow coverage.'}
+const coverageBadge=r=>tree.groups.has(r.id)?'<span title="'+coverageHelp[r.coverage||'historical']+'" class="coverage '+esc(r.coverage||'historical')+'">'+(coverageNames[r.coverage]||coverageNames.historical)+'</span>':''
+function showOrigin(r){
+ $('heading').querySelector('.objectIcon')?.remove()
+ $('heading').insertAdjacentHTML('afterbegin',runIcon(r))
+ const source=r.coverage==='journal'?'Campaign journal':({Campaign:'Research trace',Research:'Research trace',Archive:'Archive',Plan:'Planning archive',Study:'Study',Execution:'Execution queue',Trial:'Research trace'}[r.kind]||r.record?.source||r.kind)
+ $('origin').innerHTML=coverageBadge(r)+'<span>Source · '+esc(source)+'</span>'
+}
+const glyphs={
+ Campaign:'M5 4v12m0-6h5l5-6m-5 6 5 6',
+ Execution:'M3 10a7 7 0 0 1 12-5l2 2m0-5v5h-5M17 10a7 7 0 0 1-12 5l-2-2m0 5v-5h5',
+ Trial:'M7 2h6M8 2v6L3 17q0 1 1 1h12q1 0 1-1L12 8V2M6 12h8',
+ Study:'M10 2l4 3-5 7-4-3zM12 8q8 4 1 10M3 18h14M3 14h6',
+ Plan:'M10 3L6 9l-3 7m3-7 2 7m2-13 4 6-2 7m2-7 3 7',
+ Archive:'M10 10c3-3 6 3 1 4C4 16 3 5 10 5c10 0 10 14 0 13C-1 17 0 2 10 2',
+ Record:'M3 9l5-6 9 2-2 8-8 4'
+}
+const dots={
+ Campaign:[[5,4],[5,16],[15,4],[15,16]],
+ Plan:[[10,3],[6,9],[14,9],[3,16],[8,16],[12,16],[17,16]],
+ Record:[[3,9],[8,3],[17,5],[15,13],[7,17]]
+}
+function objectIcon(kind){
+ if(kind==='Campaign')return '<svg class="objectIcon" aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="'+glyphs.Campaign+'"/>'+dots.Campaign.map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="2"/>').join('')+'</svg>'
+ if(!Object.hasOwn(glyphs,kind))kind='Record'
+ const points=(dots[kind]||[]).map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="1.8"/>').join('')
+ return '<svg class="objectIcon" aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="currentColor"><path d="'+glyphs[kind]+'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'+points+'</svg>'
+}
+const runIcon=r=>objectIcon(tree.groups.has(r.id)||r.kind==='Research'?'Campaign':r.kind)
+const navKey='researcher.navigation.v1'
+let nav={all:false,open:{}}
+try{const saved=JSON.parse(localStorage.getItem(navKey));if(saved?.open)nav=saved}catch{}
+function saveNav(){try{localStorage.setItem(navKey,JSON.stringify(nav))}catch{}}
+function groupRows(items){
+ const byId=new Map(items.map(r=>[r.id,r])),groups=new Map()
+ const standalone=[],unlinked=[]
+ const campaigns=new Map()
+ const scope=(r,id)=>id&&JSON.stringify([r.namespace||'',id])
+ const register=(id,key)=>{
+   if(!id||!key)return
+   if(!campaigns.has(id))campaigns.set(id,new Set())
+   campaigns.get(id).add(key)
+ }
+ for(const r of items){
+   r.baseCoverage??=r.coverage||'historical'
+   r.coverage=r.baseCoverage
+   r.measurements=[]
+   for(const id of r.campaign_ids||[])register(scope(r,id),r.id)
+ }
+ for(const r of items){
+   r.destinations=[]
+   for(const link of r.external||[]){
+     const targets=[(r.namespace||'')+'history-'+link.archive,link.archive].filter(id=>byId.has(id)&&(!link.profile||byId.get(id).profile===link.profile))
+     const saved=r.links?.find(x=>x.archive===link.archive&&(!link.profile||byId.get(x.id)?.profile===link.profile))
+     if(!targets.length&&saved&&byId.has(saved.id))targets.push(saved.id)
+     for(const id of targets.slice(0,1)){
+       const parent=byId.get(id)
+       parent.measurements.push({row:r,role:link.role})
+       if(parent.coverage!=='full')parent.coverage='external'
+     }
+     if(targets.length){
+       r.destinations.push({id:targets[0],role:link.role})
+       register(scope(r,link.campaign_id),targets[0])
+     }
+   }
+ }
+
+ for(const r of items){
+   const family=r.record?.family_key
+   const matches=campaigns.get(scope(r,r.campaign_id))
+   const trace=r.kind==='Archive'&&byId.get('history-'+r.id)
+   const parent=trace?.id||r.parent||r.links?.find(x=>x.label==='Parent campaign')?.id||r.destinations[0]?.id||
+     (matches?.size===1?[...matches][0]:null)||
+     (family&&(byId.has('history-'+family)?'history-'+family:family))
+   r.owner=byId.has(parent)?parent:null
+   if(r.kind==='Execution'&&r.owner&&r.status==='succeeded'&&r.requestMode==='full'&&!r.external?.length){
+     const owner=byId.get(r.owner)
+     owner.measurements.push({row:r,role:'study'})
+     if(owner.coverage!=='full')owner.coverage='external'
+   }
+   if(r.owner&&!groups.has(r.owner))groups.set(r.owner,[])
+   if(r.owner)groups.get(r.owner).push(r)
+ }
+ for(const r of items){
+   if(r.owner)continue
+   if(['Campaign','Research'].includes(r.kind)||groups.has(r.id)||r.measurements.length){
+     if(!groups.has(r.id))groups.set(r.id,[])
+   }else if(['Study','Execution'].includes(r.kind))standalone.push(r)
+   else unlinked.push(r)
+ }
+ return {groups,byId,standalone,unlinked}
+}
+let tree=groupRows([])
+function runCard(r){
+ const title=r.kind==='Trial'?String(r.title).replaceAll('_',' '):friendly(r.title)
+ const selected=r.kind==='Trial'?active?.id===r.parent&&r.loop===loop&&r.step===index:active?.id===r.id
+ return '<button class="run" data-id="'+esc(r.id)+'" aria-current="'+selected+'"><span class="line"><span class="kind">'+
+  runIcon(r)+esc(kindName(r))+(r.number?' '+esc(r.number):'')+'</span>'+(coverageBadge(r)||'<time>'+date(r.last,true)+'</time>')+
+  '</span><strong>'+esc(cut(title,110))+'</strong><span class="line"><span class="elide">'+esc(r.profile)+
+  (r.count>1?' · '+r.count+' loops':'')+'</span>'+(tree.groups.has(r.id)?'<time>'+date(r.last,true)+'</time>':'')+pill(r.status)+'</span></button>'
+}
+function branch(id,title,count,body,expanded){
+ const open=expanded?' open':''
+ return '<details data-branch="'+esc(id)+'"'+open+'><summary>'+esc(title)+'<span class="count">'+count+'</span></summary>'+body+'</details>'
+}
+function treeHTML(hits,filtered){
+ const keep=new Set(hits.map(r=>r.id)),show=r=>keep.has(r.id)
+ const campaigns=[]
+ for(const r of rows){
+   const children=tree.groups.get(r.id)
+   if(!children)continue
+   const shortcuts=r.measurements.filter(x=>x.row.owner!==r.id&&show(x.row))
+   const found=children.filter(show)
+   if(!show(r)&&!found.length&&!shortcuts.length)continue
+   const visible=filtered?found:children
+   const trialOrder=(a,b)=>(a.number||Infinity)-(b.number||Infinity)
+   const card=runCard(r)
+   const expanded=filtered|| (nav.open[r.id]??(visible.some(x=>x.id===active?.id||tone(x.status)==='live')))
+   const linked=shortcuts.map(({row:x,role})=>'<button class="runLink" data-id="'+esc(x.id)+'">'+(role==='review'?'Reviewed · ':'Linked · ')+esc(cut(friendly(x.title),64))+' ↗</button>').join('')
+   const count=visible.length+shortcuts.length
+   const childrenHTML=count?branch(r.id,'Runs & records',count,
+     '<div class="children">'+visible.slice().sort(trialOrder).map(runCard).join('')+linked+'</div>',expanded):''
+   campaigns.push('<div class="family">'+card+childrenHTML+'</div>')
+ }
+ const section=(key,name,items,body)=>branch(key,name,items.length,body||'<p>No matching entries</p>',
+   filtered?!!items.length:nav.open[key]??(key!=='unlinked'||items.some(r=>r.id===active?.id)))
+ const solo=tree.standalone.filter(show),other=tree.unlinked.filter(show)
+ return section('campaigns','Campaigns',campaigns,campaigns.join(''))+
+   section('standalone','Standalone runs',solo,solo.map(runCard).join(''))+
+   section('unlinked','Unlinked records',other,other.map(runCard).join(''))
+}
+$('list').addEventListener('toggle',e=>{
+ const el=e.target
+ if(!el.isConnected||!el.dataset.branch||$('list').dataset.filtered==='true')return
+ nav.open[el.dataset.branch]=el.open
+ saveNav()
+},true)
+function setMode(all){nav.all=all;saveNav();cap=80;list();$('list').scrollTop=0}
+$('allMode').onclick=()=>setMode(true)
+$('treeMode').onclick=()=>setMode(false)
 function list(){
  const search=$('filter').value.trim().toLowerCase(),year=$('years').value
  const profile=$('profiles').value
@@ -33,24 +180,33 @@ function list(){
  $('metricRange').hidden=!available
  const hits=rows.filter(r=>{
   const m=r.record,value=m?.primary_metric_value
-  return (!$('source').value||r.kind===$('source').value)&&(!$('status').value||tone(r.status)===$('status').value)
+  return (!$('machine').value||r.kind==='Execution'&&r.profile===$('machine').value)
+   &&(!$('campaignFilter').value||(r.owner||r.id)===$('campaignFilter').value)
+   &&(!$('source').value||(tree.groups.has(r.id)?'Campaign':r.kind)===$('source').value)&&(!$('status').value||tone(r.status)===$('status').value)
    &&(!$('profiles').value||r.profile===$('profiles').value)&&(!year||(r.years||[r.last?.slice(0,4)]).includes(year))
    &&(!$('multi').checked||r.count>1)&&(!available||!$('minMetric').value||Number.isFinite(value)&&value>=+$('minMetric').value)
    &&(!available||!$('maxMetric').value||Number.isFinite(value)&&value<=+$('maxMetric').value)
-   &&[r.title,r.profile,r.id,r.subtitle,...Object.values(m?.display_fields||{}),m?.experiment_id].join(' ').toLowerCase().includes(search)
+   &&[r.title,r.profile,r.id,r.subtitle,coverageNames[r.coverage],tree.byId.get(r.owner)?.title,...Object.values(m?.display_fields||{}),m?.experiment_id].join(' ').toLowerCase().includes(search)
  })
  $('count').textContent=hits.length
- $('list').innerHTML=hits.slice(0,cap).map(r=>'<button class="run" data-id="'+esc(r.id)+'" aria-current="'+(r.id===active?.id)+'"><span class="line"><span class="kind">'+esc(r.kind)+'</span><time>'+date(r.last,true)+'</time></span><strong>'+esc(cut(friendly(r.title),110))+'</strong><span class="line"><span class="elide">'+esc(r.profile)+(r.count>1?' · '+r.count+' loops':'')+'</span>'+pill(r.status)+'</span></button>').join('')+(hits.length>cap?'<button id="more">Show more runs</button>':hits.length?'':'<p>No matches. Try fewer filters.</p><button id="reset">Reset filters</button>')
- return hits
+ const filtered=['filter','source','status','profiles','years','machine','campaignFilter','minMetric','maxMetric'].some(id=>$(id).value)||$('multi').checked
+ $('treeMode').setAttribute('aria-pressed',!nav.all)
+ $('allMode').setAttribute('aria-pressed',nav.all)
+ const box=$('list'),offset=box.scrollTop
+ box.dataset.filtered=filtered
+ const byDate=(a,b)=>(Date.parse(b.last)||0)-(Date.parse(a.last)||0)
+ const flat=()=>hits.sort(byDate).slice(0,cap).map(runCard).join('')+(hits.length>cap?'<button id="more">Show more runs</button>':'')
+ box.innerHTML=hits.length?(nav.all?flat():treeHTML(hits,filtered)):'<p>No matches. Try fewer filters.</p><button id="reset">Reset filters</button>'
+ box.scrollTop=offset
 }
 function merge(){
  const live=r=>r.status==='running'?2:tone(r.status)==='live'?1:0
- rows=Object.values(sources).flat().sort((a,b)=>live(b)-live(a)||(Date.parse(b.last)||0)-(Date.parse(a.last)||0))
- filters();list();if(run)$('recordButton').hidden=!linked()
+ rows=Object.values(sources).flat().flatMap(r=>[r,...(r.trials||[])]).sort((a,b)=>live(b)-live(a)||(Date.parse(b.last)||0)-(Date.parse(a.last)||0))
+ tree=groupRows(rows);if(active)showOrigin(active);filters();list();if(run){$('recordButton').hidden=!linked();if(loading===0)relationships()}
  $('alerts').innerHTML=Object.values(warnings).flat().map(w=>'<div class="warn">'+esc(w)+'</div>').join('')
  $('sync').textContent=loading?'Loading sources…':'Updated '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
  const wanted=target.get('run'),match=rows.find(r=>r.id===wanted)
- if(!active&&!$('profiles').value&&(match||!wanted&&rows.length||!loading&&rows.length)){
+ if(!active&&(match||!wanted&&rows.length||!loading&&rows.length)){
    if(wanted&&!match)$('alerts').innerHTML+='<div class="warn">The linked run was not found.</div>'
    openRun(match||rows[0],false,!!match)
  }else if(!loading&&!rows.length)$('heading').textContent='No runs available'
@@ -94,13 +250,22 @@ function headingText(title){
  return t.length<=108?t:(t.match(/^.{18,107}?[.!?](?=\s)/)?.[0]||cut(t,105))
 }
 async function openRun(r,focus=true,deep=false){
+ if(r.kind==='Trial'){
+   target=new URLSearchParams({run:r.parent,loop:r.loop,step:r.step})
+   return openRun(tree.byId.get(r.parent),focus,true)
+ }
+ if(!nav.all&&(focus||deep)){
+   const section=tree.groups.has(r.id)||r.owner?'campaigns':tree.standalone.includes(r)?'standalone':'unlinked'
+   nav.open[section]=true
+   if(r.owner||tree.groups.has(r.id))nav.open[r.owner||r.id]=true
+ }
  const n=++serial
  previewSerial++;$('preview').close();$('fileBody').replaceChildren()
  $('recordButton').hidden=$('askButton').hidden=true
  active=r;run=null;loop=index=0;view='evidence';follow=!deep
  $('inspector').hidden=$('ask').hidden=$('toolbar').hidden=$('pipeline').hidden=q('.journey').hidden=true
  $('copy').hidden=false;$('overview').innerHTML='';$('subtitle').textContent='Loading evidence…'
- $('heading').textContent=cut(friendly(r.title),148);$('origin').textContent=r.kind+'  /  '+r.profile
+ $('heading').textContent=cut(friendly(r.title),148);showOrigin(r)
  $('question').value='';$('answer').textContent=''
  $('main').scrollTop=0;$('flow').replaceChildren();$('detail').replaceChildren()
  if(focus){$('heading').focus();document.body.classList.remove('browsing')}
@@ -129,11 +294,42 @@ function latest(){
  let i=current().findIndex(s=>s.status==='running'||s.status==='failed'||s.status==='queued')
  return i<0?Math.max(0,current().length-1):i
 }
+function relationships(){
+ $('subtitle').querySelector('.relations')?.remove()
+ const study=active.kind==='Study'
+ const evidence=active.measurements||[]
+ if(evidence.length){
+   const buttons=evidence.map(({row:r,role})=>'<button data-related="'+esc(r.id)+'">'+
+     (role==='review'?'Reviewed · ':role==='diagnostic'?'Diagnostics · ':'Results · ')+esc(friendly(r.title))+' ↗</button>').join('')
+   $('subtitle').insertAdjacentHTML('beforeend','<div class="relations external"><strong>External results ('+evidence.length+')</strong> · Measured outside this workflow. Review links identify the campaign that assessed the results. They do not establish which code ran.<div>'+buttons+'</div></div>')
+   return
+ }
+ const links=study?(active.links||[]).flatMap(x=>{
+   if(!x.archive||!sources.archive?.some(a=>a.id===x.archive))return [x]
+   return [x,{id:x.archive,label:x.label==='Study plan'?'Study campaign archive':'Review campaign archive'}]
+ }):rows.filter(r=>r.links?.some(x=>x.id===active.id||x.archive===active.id)).map(r=>({id:r.id,label:friendly(r.title)}))
+ for(const dest of active.destinations||[]){
+   if(!links.some(x=>x.id===dest.id))links.push({id:dest.id,label:dest.role==='review'?'Review campaign':'Campaign'})
+ }
+ if(active.kind==='Execution'&&active.owner&&!links.length)links.push({id:active.owner,label:'Parent campaign'})
+ if(!study&&!links.length&&active.kind!=='Plan')return
+ const intro=active.external?.length?(active.external[0].role==='review'?'Externally executed · linked by the saved review, not a generated implementation. ':'Externally executed · linked from saved campaign artifacts. '):study?'Standalone experiment results. A director review recommends what to try next. It does not launch a follow-up.':
+   active.kind==='Plan'?'Saved planning outputs only.':''
+ const buttons=links.map(x=>'<button data-related="'+esc(x.id)+'">'+esc(x.label)+' ↗</button>').join('')
+ $('subtitle').insertAdjacentHTML('beforeend','<div class="relations">'+intro+
+   (study||active.kind==='Execution'?buttons||' No verified campaign link.':buttons?'<details><summary>Related studies ('+links.length+')</summary>'+buttons+'</details>':'')+'</div>')
+}
+$('subtitle').addEventListener('click',e=>{
+ const id=e.target.closest('[data-related]')?.dataset.related
+ const r=id&&rows.find(x=>x.id===id)
+ if(r){reset();openRun(r)}
+})
 function render(){
  const steps=current(),j=run.job
- $('heading').textContent=headingText(run.title)
+ $('heading').textContent=headingText(run.title);showOrigin(active)
  $('subtitle').innerHTML=(headingText(run.title)!==friendly(run.title)?'<details><summary>Full direction</summary>'+esc(run.title)+'</details>':'')+
    '<div class="byline">'+pill(j?.state||active.status)+'<span>'+esc(run.profile)+'</span><span>'+date(j?new Date(j.updated*1000).toISOString():active.last)+'</span>'+(j?'<span>'+esc(j.request.request_id)+'</span>':'')+'</div>'
+ relationships()
  const executed=steps.filter(s=>!['pending','running','queued','cancelling','failed','blocked','partial','cancelled'].includes(s.status)).length
  const all=steps.filter(s=>s.metrics&&Object.keys(s.metrics).length)
  const tests=all.reduce((n,s)=>n+Object.keys(s.metrics).length,0)
@@ -269,7 +465,7 @@ function centerStage(){
  const map=$('routeMap'),b=map.querySelector('[aria-current=true]')
  if(b)map.scrollLeft=b.offsetLeft+(b.offsetWidth-map.clientWidth)/2
 }
-$('pipeline').ontoggle=()=>{if($('pipeline').open&&!active?.record&&selected())drawPipeline()}
+$('pipeline').ontoggle=()=>{if($('pipeline').open&&!$('pipeline').hidden&&selected())drawPipeline()}
 for(const id of ['routeMap','decisions','flow'])$(id).onclick=e=>{
  const b=e.target.closest('button[data-step]')
  if(!b)return
@@ -280,10 +476,18 @@ for(const id of ['routeMap','decisions','flow'])$(id).onclick=e=>{
 function stepView(){
  const s=selected()
  if(!s)return
- route();drawTrend();$('pipeline').hidden=!!active.record
- const scroll=$('flow').scrollTop,rows=active.record?current().map((s,i)=>({l:loop,i,s})):drawPipeline()
+ route();drawTrend()
+ if(active.trials?.length){
+   for(const b of $('list').querySelectorAll('.run[data-id]')){
+     const r=tree.byId.get(b.dataset.id)
+     if(r?.kind==='Trial')b.setAttribute('aria-current',r.parent===active.id&&r.loop===loop&&r.step===index)
+   }
+ }
+ const flat=active.record||active.coverage==='journal'||['Study','Plan'].includes(active.kind)
+ $('pipeline').hidden=!!flat
+ const scroll=$('flow').scrollTop,rows=flat?current().map((s,i)=>({l:loop,i,s})):drawPipeline()
  const pos=rows.findIndex(x=>x.i===index&&x.l===loop)
- $('phaseTitle').textContent=active.record?'Record sections':phases[phaseOf(s,run.job)]
+ $('phaseTitle').textContent=active.record?'Record sections':active.coverage==='journal'?'Campaign steps':flat?(active.kind==='Study'?'Study events':'Plan sections'):phases[phaseOf(s,run.job)]
  $('stepCount').textContent=rows.length
  $('flow').innerHTML=rows.map(({s:a,i,l},n)=>{
    const st=a.status||(a.groups?.Errors?.length?'failed':'recorded')
@@ -293,7 +497,8 @@ function stepView(){
  $('flow').scrollTop=scroll
  const node=q('.node[aria-current=true]')
  if(node){const rect=node.getBoundingClientRect(),box=$('flow').getBoundingClientRect();if(rect.bottom>box.bottom||rect.top<box.top)$('flow').scrollTop+=rect.top-box.top-24}
- $('stepHeader').innerHTML='<div class="line"><span class="eyebrow">Event '+(pos+1)+' of '+rows.length+'</span><span><button id="prev" aria-label="Previous event" '+(pos?'':'disabled')+'>←</button> <button id="next" aria-label="Next event" '+(pos+1<rows.length?'':'disabled')+'>→</button></span></div><h2>'+esc(cut(s.title,150))+'</h2><div class="byline">'+pill(s.status||(s.groups?.Errors?.length?'failed':'recorded'))+'<span>'+esc(s.source)+'</span>'+(s.date?'<span>'+date(s.date)+'</span>':'')+'</div>'
+ const trial=tree.groups.get(active.id)?.some(r=>r.kind==='Trial'&&r.loop===loop&&r.step===index)
+ $('stepHeader').innerHTML='<div class="line"><span class="eyebrow">Event '+(pos+1)+' of '+rows.length+'</span><span><button id="prev" aria-label="Previous event" '+(pos?'':'disabled')+'>←</button> <button id="next" aria-label="Next event" '+(pos+1<rows.length?'':'disabled')+'>→</button></span></div><h2>'+(trial?objectIcon('Trial'):'')+esc(cut(s.title,150))+'</h2><div class="byline">'+pill(s.status||(s.groups?.Errors?.length?'failed':'recorded'))+'<span>'+esc(s.source)+'</span>'+(s.date?'<span>'+date(s.date)+'</span>':'')+'</div>'
  $('prev').onclick=()=>visit(rows[pos-1].l,rows[pos-1].i);$('next').onclick=()=>visit(rows[pos+1].l,rows[pos+1].i)
  $('tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===view))
  q('[data-view=files]').textContent='Artifacts ('+artifacts(s).length+')'

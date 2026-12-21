@@ -1,4 +1,5 @@
 """Choose one bounded follow-up and carry only its prerequisites into a fresh graph."""
+from researcher.storage import FileStore
 import hashlib
 import json
 import logging
@@ -185,7 +186,7 @@ def validate_decision(profile, state, decision):
         if not impl or not impl.get("script_path"):
             return stop("Missing parent implementation")
         source = Path(impl["script_path"])
-        if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != trial.get("sha256"):
+        if not source.is_file() or hashlib.sha256(FileStore.binary(source)).hexdigest() != trial.get("sha256"):
             return stop("Parent implementation missing or changed")
     changes = decision.get("changes", {})
     if not isinstance(changes, dict) or (action != "tune" and changes):
@@ -246,7 +247,7 @@ def followup(state, decision):
                                   if trial.get("trials") else seed["trial_parameters"])
             plan.update(proposal_name=impl["proposal_name"], class_name="Revision" + uuid4().hex,
                         requested_change=decision["direction"], failure=trial.get("failure"),
-                        previous_source=Path(impl["script_path"]).read_text(encoding="utf-8"))
+                        previous_source=FileStore.text(Path(impl["script_path"]), encoding="utf-8"))
             seed["implementation_plans"] = [plan]
         else:
             seed["implementations"] = [impl]

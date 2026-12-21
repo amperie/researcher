@@ -1,6 +1,7 @@
 """Arxiv search and paper download tool."""
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import json
 import io
 import re
@@ -165,7 +166,7 @@ def load_cached_search(
     if not path.exists():
         return None
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = FileStore.load(path)
     except Exception as exc:
         log.warning("arxiv_tool | Failed to read search cache for %s: %s", path.name, exc)
         return None
@@ -197,7 +198,7 @@ def save_search(
     }
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        FileStore.write(path, json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         log.debug("arxiv_tool | Search cached - %s", path.name)
     except Exception as exc:
         log.warning("arxiv_tool | Failed to write search cache %s: %s", path.name, exc)
@@ -214,7 +215,7 @@ def save_rate_limited_search(
     path = _search_cache_path(query, max_results, categories, match_any=match_any)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
+        FileStore.write(path,
             json.dumps(
                 {
                     "query": _normalize_query(query),
@@ -238,7 +239,7 @@ def load_cached_digest(arxiv_id: str) -> dict | None:
     if not path.exists():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return FileStore.load(path)
     except Exception as exc:
         log.warning("arxiv_tool | Failed to read digest cache for %s: %s", arxiv_id, exc)
         return None
@@ -247,7 +248,7 @@ def load_cached_digest(arxiv_id: str) -> dict | None:
 def save_digest(arxiv_id: str, record: dict) -> None:
     path = _digest_cache_path(arxiv_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
+    FileStore.write(path, json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
     log.debug("arxiv_tool | Digest cached - %s", arxiv_id)
 
 
@@ -327,7 +328,7 @@ def download_paper_text(arxiv_id: str) -> str | None:
         return None
     cache = _PAPERS_CACHE_DIR / f"{_safe_id(arxiv_id)}.fulltext"
     if cache.exists():
-        text = cache.read_text(encoding="utf-8")
+        text = FileStore.text(cache, encoding="utf-8")
         if len(text.strip()) >= 1000:
             return text
     text = ""

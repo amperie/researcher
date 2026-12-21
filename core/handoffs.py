@@ -5,9 +5,8 @@ import json
 from typing import Any
 from uuid import uuid4
 
-import pymongo
 
-from configs.config import get_config
+from core.results import ExperimentStore
 from core.memory import MemoryService, build_memory_record
 
 
@@ -572,20 +571,10 @@ def _load_source_experiment_record(profile: dict[str, Any], record_id: str) -> d
 
 
 def _raw_result_record(profile: dict[str, Any], record_id: str) -> dict[str, Any] | None:
-    cfg = get_config()
-    storage_cfg = profile.get("storage") or {}
-    client = pymongo.MongoClient(cfg.mongo_url)
-    db_name = storage_cfg.get("mongodb_results_db", "researcher_results")
-    collection_name = storage_cfg.get("mongodb_results_collection", "experiments")
     try:
-        doc = client[db_name][collection_name].find_one(
-            {"$or": [{"experiment_id": record_id}, {"proposal_name": record_id}]},
-            {"_id": 0},
-        )
+        doc = ExperimentStore(profile).get(record_id)
     except Exception:
         return None
-    finally:
-        client.close()
     if not doc:
         return None
     return {

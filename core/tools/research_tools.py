@@ -10,6 +10,7 @@ artifacts before deciding what to include in summaries and downstream context.
 """
 from __future__ import annotations
 
+from researcher.storage import FileStore
 from html.parser import HTMLParser
 import importlib
 import json
@@ -452,7 +453,7 @@ def _load_cached_search(query: str, domains: list[str], max_results: int) -> lis
     if not path.exists():
         return None
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = FileStore.load(path)
     except Exception as exc:
         log.warning("research_tools | Failed to read web cache %s: %s", path.name, exc)
         return None
@@ -469,7 +470,7 @@ def _save_cached_search(query: str, domains: list[str], max_results: int, result
         "max_results": int(max_results),
         "results": results,
     }
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    FileStore.write(path, json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def _fetch_text(url: str) -> str:

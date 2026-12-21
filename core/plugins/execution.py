@@ -5,6 +5,7 @@ through the durable local-process runner, or through Ray.
 """
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import json
 import os
 from pathlib import Path
@@ -89,7 +90,7 @@ def check_task(job: dict[str, Any], profile: dict[str, Any], purpose: str, *, de
 
 def read_task_result(job: dict[str, Any]) -> dict[str, Any]:
     path = Path(str(job["result_path"]))
-    return json.loads(path.read_text(encoding="utf-8"))
+    return FileStore.load(path)
 
 
 def _job_spec(task_spec: dict[str, Any], mode: str) -> dict[str, Any]:
@@ -159,4 +160,4 @@ def _run_sync_job(job_spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def _write_json(path: Path, value: Any) -> None:
-    path.write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
+    FileStore.write(path, json.dumps(value, indent=2, default=str), encoding="utf-8")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from researcher.storage import FileStore
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -18,8 +19,8 @@ def load_research_tool_catalog() -> dict[str, dict[str, Any]]:
     if not RESEARCH_TOOL_CATALOG_DIR.exists():
         return {}
     catalog: dict[str, dict[str, Any]] = {}
-    for path in sorted(RESEARCH_TOOL_CATALOG_DIR.glob("*.yaml")):
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    for path in sorted(FileStore.match(RESEARCH_TOOL_CATALOG_DIR, "*.yaml")):
+        raw = yaml.safe_load(FileStore.text(path, encoding="utf-8")) or {}
         if not isinstance(raw, dict):
             raise ResearchToolCatalogError(f"Research tool catalog must be a mapping: {path}")
         tools = raw.get("tools") or {}

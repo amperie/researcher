@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-import pymongo
 
-from configs.config import get_config
+from core.results import ExperimentStore
 from core.memory import MemoryService
 
 KNOWN_ARTIFACT_EXCLUSIONS = {
@@ -238,20 +237,10 @@ def _latest_record(records: list[dict[str, Any]], object_type: str) -> dict[str,
 
 
 def _raw_result_record(profile: dict[str, Any], record_id: str) -> dict[str, Any] | None:
-    cfg = get_config()
-    storage_cfg = profile.get("storage") or {}
-    client = pymongo.MongoClient(cfg.mongo_url)
-    db_name = storage_cfg.get("mongodb_results_db", "researcher_results")
-    collection_name = storage_cfg.get("mongodb_results_collection", "experiments")
     try:
-        doc = client[db_name][collection_name].find_one(
-            {"$or": [{"experiment_id": record_id}, {"proposal_name": record_id}]},
-            {"_id": 0},
-        )
+        doc = ExperimentStore(profile).get(record_id)
     except Exception:
         return None
-    finally:
-        client.close()
     if not doc:
         return None
     return _synthetic_memory_record_from_result(profile, doc)

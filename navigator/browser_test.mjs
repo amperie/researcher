@@ -44,5 +44,13 @@ try {
    await evaluate("document.querySelector('[data-view="+v+"]').click()")
    assert.ok(await evaluate("document.querySelector('#detail').textContent.length>0"))
  }
+ await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+ await evaluate("$('browse').click()")
+ assert.ok(await evaluate("document.activeElement===$('filter')&&$('backToRun').offsetHeight>0"))
+ await evaluate("$('filter').value='no-match-zzzz';$('filter').dispatchEvent(new Event('input',{bubbles:true}));$('reset').click()")
+ assert.ok(await evaluate("$('count').textContent==rows.length"))
+ await evaluate("$('backToRun').click()")
+ assert.ok(await evaluate("document.activeElement===$('browse')&&!document.body.classList.contains('browsing')"))
+ assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"))
  console.log('Explorer smoke passed')
 }finally{if(socket)socket.close();proc.kill()}

@@ -113,3 +113,6 @@ dialog{width:min(790px,94vw);color:var(--text);max-height:88dvh;padding:24px;ove
 
 .objectIcon{flex:none;vertical-align:-.12em}
 :is(#heading,#stepHeader h2,#runTitle) .objectIcon{width:1em;height:1em;margin-right:.35em;color:var(--accent)}
+
+#backToRun{display:none}
+@media(max-width:930px){#backToRun{display:block;min-height:40px}.library .filters{max-height:55dvh;overflow:auto}}

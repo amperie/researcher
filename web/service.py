@@ -1,16 +1,14 @@
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import mlflow
-import pymongo
-from mlflow.tracking import MlflowClient
-
+from core.results import ExperimentStore, TrackingStore
 from configs.config import get_config
-from core.artifacts.store import MongoArtifactMetadataStore
+from core.artifacts.store import ArtifactCatalog
 from core.handoffs import (
     build_handoff_cli_command,
     build_handoff_draft,
@@ -129,7 +127,7 @@ def _unassigned(limit, record_id=None):
     if not source:
         return []
     profile = load_profile(source)
-    store = get_memory_document_store(profile)
+    store = get_memory_document_store({**profile, "name": ""})
     query = {"domain": "", "object_type": "pipeline_run"}
     if record_id is not None:
         query["record_id"] = record_id
@@ -140,7 +138,7 @@ def _unassigned(limit, record_id=None):
             related = _related_records(ProfileContext("", profile, memory), docs[0])
             return docs[0], related
     finally:
-        store.client.close()
+        store.close()
     if record_id is not None:
         return docs
     return [dict(profile_name="Unassigned", record_id=r["record_id"], title=r.get("title") or "Historical run",
@@ -216,6 +214,8 @@ def diagnostics() -> dict[str, Any]:
                 item["object_counts"] = {}
                 item["experiment_result_count"] = None
                 item["count_error"] = str(exc)
+            finally:
+                doc_store.close()
         except Exception as exc:
             item.update({
                 "loaded": False,
@@ -307,7 +307,7 @@ def get_run_bundle(profile_name: str, record_id: str) -> dict[str, Any]:
     artifacts = _artifact_records(ctx.profile, record, metadata)
     graph = _graph_bundle(ctx, record)
     family = _family_bundle(ctx, record)
-    mlflow_bundle = _mlflow_bundle(ctx.profile, metadata)
+    mlflow_bundle = TrackingStore.bundle(ctx.profile, metadata)
     text_panels = _run_text_panels(record, related_records)
     handoff_draft = build_handoff_draft(profile_name, record, text_panels)
     proposal_seed_draft = build_proposal_seed_draft(profile_name, record, related_records, text_panels)
@@ -527,28 +527,11 @@ def _load_profiles(profile_name: str | None = None) -> dict[str, dict[str, Any]]
     return profiles
 
 
-def _results_store(profile: dict[str, Any]) -> tuple[Any, str, str]:
-    cfg = get_config()
-    storage_cfg = profile.get("storage") or {}
-    client = pymongo.MongoClient(cfg.mongo_url)
-    db_name = storage_cfg.get("mongodb_results_db", "researcher_results")
-    collection_name = storage_cfg.get("mongodb_results_collection", "experiments")
-    return client, str(db_name), str(collection_name)
-
-
 def _raw_result_summaries(profile: dict[str, Any], *, limit: int, seen_ids: set[str]) -> list[dict[str, Any]]:
-    client, db_name, collection_name = _results_store(profile)
     try:
-        docs = list(
-            client[db_name][collection_name]
-            .find({"profile":profile["name"]}, {"_id": 0})
-            .sort("inserted_at", -1)
-            .limit(limit)
-        )
+        docs = ExperimentStore(profile).recent(limit)
     except Exception:
         return []
-    finally:
-        client.close()
 
     output: list[dict[str, Any]] = []
     primary_metric_name = _primary_metric_name(profile, {})
@@ -582,16 +565,10 @@ def _raw_result_summaries(profile: dict[str, Any], *, limit: int, seen_ids: set[
 
 
 def _raw_result_record(profile: dict[str, Any], record_id: str) -> dict[str, Any] | None:
-    client, db_name, collection_name = _results_store(profile)
     try:
-        doc = client[db_name][collection_name].find_one(
-            {"profile":profile["name"], "$or": [{"experiment_id": record_id}, {"proposal_name": record_id}]},
-            {"_id": 0},
-        )
+        doc = ExperimentStore(profile).get(record_id)
     except Exception:
         return None
-    finally:
-        client.close()
     if not doc:
         return None
     return _synthetic_memory_record_from_result(profile, doc)
@@ -709,46 +686,7 @@ def _related_records(ctx: ProfileContext, run_record: dict[str, Any]) -> list[di
 
 
 def _artifact_records(profile: dict[str, Any], run_record: dict[str, Any], metadata: dict[str, Any]) -> list[dict[str, Any]]:
-    cfg = get_config()
-    storage_cfg = profile.get("storage") or {}
-    try:
-        store = MongoArtifactMetadataStore(
-            mongo_url=cfg.mongo_url,
-            db_name=storage_cfg.get("artifacts_mongodb_db") or getattr(cfg, "artifacts_db_name", "researcher_artifacts"),
-            collection_name=storage_cfg.get("artifacts_collection") or getattr(cfg, "artifacts_collection", "artifacts"),
-        )
-    except Exception as exc:
-        return [{"error": str(exc)}]
-
-    refs = list(run_record.get("blob_refs") or [])
-    artifact_ids = [
-        str(ref.get("artifact_id") or "")
-        for ref in refs
-        if isinstance(ref, dict) and ref.get("artifact_id")
-    ]
-
-    records: list[dict[str, Any]] = []
-    for artifact_id in artifact_ids:
-        try:
-            record = store.get(artifact_id)
-        except Exception as exc:
-            records.append({"artifact_id": artifact_id, "error": str(exc)})
-            continue
-        if record and record.get("profile_name")==profile["name"]:
-            records.append(record)
-
-    proposal_name = str(metadata.get("proposal_name") or "")
-    if proposal_name:
-        try:
-            for record in store.find({"profile_name":profile["name"],"proposal_name":proposal_name}, limit=200):
-                artifact_id = str(record.get("artifact_id") or "")
-                if record.get("profile_name")==profile["name"] and artifact_id and artifact_id not in artifact_ids:
-                    records.append(record)
-                    artifact_ids.append(artifact_id)
-        except Exception as exc:
-            records.append({"proposal_name": proposal_name, "error": str(exc)})
-
-    return records
+    return ArtifactCatalog.records(profile, run_record.get("blob_refs") or [], metadata.get("proposal_name"))
 
 
 def _graph_bundle(ctx: ProfileContext, run_record: dict[str, Any]) -> dict[str, Any]:
@@ -835,23 +773,16 @@ def _family_bundle(ctx: ProfileContext, run_record: dict[str, Any]) -> dict[str,
 
 
 def _raw_family_records(profile: dict[str, Any], family_id: str) -> list[dict[str, Any]]:
-    client, db_name, collection_name = _results_store(profile)
     try:
-        docs = list(
-            client[db_name][collection_name]
-            .find({"profile":profile["name"],"root_run_family_id":family_id}, {"_id": 0})
-            .sort("inserted_at", 1)
-        )
+        docs = ExperimentStore(profile).family(family_id)
     except Exception:
         return []
-    finally:
-        client.close()
     return [_synthetic_memory_record_from_result(profile, doc) for doc in docs]
 
 
 def _family_run_summary(profile: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
     metadata = dict(record.get("metadata") or {})
-    mlflow_bundle = _mlflow_bundle(profile, metadata)
+    mlflow_bundle = TrackingStore.bundle(profile, metadata)
     return {
         "record_id": str(record.get("record_id") or ""),
         "title": str(record.get("title") or ""),
@@ -883,56 +814,6 @@ def _family_graph_bundle(records: list[dict[str, Any]]) -> dict[str, Any]:
         "nodes": _dedupe_dicts(nodes, ("entity_type", "key")),
         "edges": _dedupe_dicts(edges, ("relation_type", "source_type", "source_key", "target_type", "target_key")),
     }
-
-
-def _mlflow_bundle(profile: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
-    cfg = get_config()
-    run_id = str(metadata.get("mlflow_run_id") or "")
-    tracking_uri = str(metadata.get("mlflow_tracking_uri") or getattr(cfg, "mlflow_uri", "") or "")
-    experiment_name = str(metadata.get("mlflow_experiment") or (profile.get("storage") or {}).get("mlflow_experiment", ""))
-    if not run_id or not tracking_uri:
-        return {
-            "tracking_uri": tracking_uri,
-            "experiment_name": experiment_name,
-            "run_id": run_id,
-            "run": None,
-            "ui_url": "",
-        }
-
-    try:
-        mlflow.set_tracking_uri(tracking_uri)
-        client = MlflowClient(tracking_uri=tracking_uri)
-        run = client.get_run(run_id)
-        experiment_id = str(run.info.experiment_id)
-        return {
-            "tracking_uri": tracking_uri,
-            "experiment_name": experiment_name,
-            "run_id": run_id,
-            "run": {
-                "info": {
-                    "run_id": run.info.run_id,
-                    "experiment_id": experiment_id,
-                    "status": run.info.status,
-                    "start_time": run.info.start_time,
-                    "end_time": run.info.end_time,
-                },
-                "data": {
-                    "metrics": dict(run.data.metrics),
-                    "params": dict(run.data.params),
-                    "tags": dict(run.data.tags),
-                },
-            },
-            "ui_url": f"{tracking_uri.rstrip('/')}/#/experiments/{experiment_id}/runs/{run_id}",
-        }
-    except Exception as exc:
-        return {
-            "tracking_uri": tracking_uri,
-            "experiment_name": experiment_name,
-            "run_id": run_id,
-            "run": None,
-            "ui_url": "",
-            "error": str(exc),
-        }
 
 
 def _run_text_panels(run_record: dict[str, Any], related_records: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -1161,7 +1042,7 @@ def _read_text_file(path_value: str, *, max_chars: int = 50000) -> str:
         path = evidence_path(Path.cwd(), path_str)
         if not path.exists() or not path.is_file():
             return ""
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = FileStore.text(path, encoding="utf-8", errors="replace")
     except Exception:
         return ""
     if len(text) <= max_chars:

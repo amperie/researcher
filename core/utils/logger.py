@@ -15,6 +15,7 @@ In every other module::
 """
 from __future__ import annotations
 
+from researcher.storage import FileStore
 from contextlib import contextmanager
 import logging
 import logging.handlers
@@ -165,7 +166,7 @@ def setup_logging(config_path: str = "configs/config.yaml") -> None:
 def _load_yaml_section(config_path: str) -> dict[str, Any]:
     try:
         import yaml
-        with open(config_path, encoding="utf-8") as fh:
+        with FileStore.stream(config_path, encoding="utf-8") as fh:
             data = yaml.safe_load(fh) or {}
         return data.get("logging", {})
     except FileNotFoundError:

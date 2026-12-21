@@ -1,6 +1,7 @@
 """Framework-owned external tasks reusable across profiles."""
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import os
 from pathlib import Path
 from core.utils.stdio import worker_env
@@ -23,7 +24,7 @@ def run_tests(payload: dict[str, Any]) -> dict[str, Any]:
             for rel_path, source in staged_files.items():
                 path = root / str(rel_path)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(str(source), encoding="utf-8")
+                FileStore.write(path, str(source), encoding="utf-8")
 
             test_path = str(payload.get("test_path") or "")
             if test_path:

@@ -48,7 +48,7 @@ def test_execution_history_includes_queued_and_pending():
 
 def test_recorded_failures_and_blocked_stages(tmp_path, monkeypatch):
     monkeypatch.setattr(progress, 'ROOT', tmp_path)
-    monkeypatch.setattr(progress, 'sdk', lambda: None)
+    monkeypatch.setattr(progress, 'execution_queue', lambda: None)
     monkeypatch.setenv('RESEARCHER_JOURNALS',str(tmp_path))
     monkeypatch.delenv('RESEARCHER_EXPLORERS',raising=False)
     folder = tmp_path/'dev/state/test'

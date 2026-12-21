@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import json
 from pathlib import Path
 from typing import Any
@@ -53,7 +54,7 @@ def extract_json_object(text: str) -> dict[str, Any]:
 
 
 def load_yaml_section(path: str | Path, section: str, default: Any = None) -> Any:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    data = yaml.safe_load(FileStore.text(Path(path), encoding="utf-8")) or {}
     return data.get(section, default)
 
 

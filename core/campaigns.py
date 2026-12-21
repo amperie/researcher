@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from researcher.storage import FileStore
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,7 @@ log = get_logger(__name__)
 
 def load_campaign_config(path: str | Path) -> dict[str, Any]:
     config_path = Path(path)
-    data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    data = yaml.safe_load(FileStore.text(config_path, encoding="utf-8")) or {}
     if not isinstance(data, dict):
         raise ValueError("Campaign config must be a YAML object")
     data["_config_path"] = str(config_path)

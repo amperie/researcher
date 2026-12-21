@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from researcher.storage import FileStore
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,7 @@ def load_brainstorm_config(path: str | None = None) -> dict[str, Any]:
     if not config_path.exists():
         raise BrainstormConfigError(f"Brainstorm config not found: {config_path}")
 
-    raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    raw = yaml.safe_load(FileStore.text(config_path, encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         raise BrainstormConfigError(f"Brainstorm config must be a mapping: {config_path}")
 
@@ -70,7 +71,7 @@ def list_brainstorm_configs() -> list[Path]:
     if not BRAINSTORM_CONFIG_DIR.exists():
         return []
     paths = [
-        path for path in BRAINSTORM_CONFIG_DIR.iterdir()
+        path for path in FileStore.match(BRAINSTORM_CONFIG_DIR, "*")
         if path.is_file() and path.suffix.lower() in {".yaml", ".yml"}
     ]
     return sorted(paths, key=lambda item: item.name.lower())

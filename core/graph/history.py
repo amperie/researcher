@@ -1,5 +1,5 @@
 """Append safe, chronological stage evidence without changing resume snapshots."""
-import json
+from researcher.storage import FileStore
 import logging
 import re
 from datetime import datetime,timezone
@@ -28,11 +28,9 @@ def record(folder,step,state,delta=None,error=None):
         folder.mkdir(exist_ok=True,parents=True)
         date=datetime.now(timezone.utc)
         dest=folder/(date.strftime('%Y%m%dT%H%M%S%f')+f'-{monotonic_ns():020d}-'+uuid4().hex+'.json')
-        tmp=dest.with_suffix('.tmp')
         snapshot=safe({k:v for k,v in state.items() if k not in ('profile','config')})
         payload=dict(stage=step,date=date.isoformat(),state=snapshot,error=error,
                      writes=sorted(k for k in (delta or {}) if k in snapshot))
-        tmp.write_text(json.dumps(payload,ensure_ascii=False,default=str),encoding='utf8')
-        tmp.replace(dest)
+        FileStore.snapshot(dest, payload)
     except Exception:
         logging.getLogger(__name__).warning('Could not capture step history for %s',step)

@@ -1,6 +1,7 @@
 """Shared utility functions used across the pipeline."""
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import json
 import sys
 from typing import Any
@@ -146,7 +147,7 @@ def load_yaml_section(section: str, config_path: str = "configs/config.yaml") ->
     """
     try:
         import yaml
-        with open(config_path, encoding="utf-8") as fh:
+        with FileStore.stream(config_path, encoding="utf-8") as fh:
             data = yaml.safe_load(fh) or {}
         return data.get(section, {})
     except FileNotFoundError:

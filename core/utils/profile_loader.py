@@ -6,6 +6,7 @@ pipeline steps, LLM models, prompts, datasets, base classes, and storage targets
 """
 from __future__ import annotations
 
+from researcher.storage import FileStore
 from functools import lru_cache
 from pathlib import Path
 
@@ -60,7 +61,7 @@ def load_profile(name: str) -> dict:
             f"Available profiles: {list_profiles()}"
         )
 
-    with path.open(encoding="utf-8") as fh:
+    with FileStore.stream(path, encoding="utf-8") as fh:
         profile = yaml.safe_load(fh) or {}
 
     adapter = profile.get("experiment_adapter")
@@ -101,9 +102,9 @@ def load_profile_cached(name: str) -> dict:
 def list_profiles() -> list[str]:
     """Return names of all available profiles (without .yaml extension)."""
     import os
-    profiles = {p.stem for p in _PROFILES_DIR.glob("*.yaml")}
+    profiles = {p.stem for p in FileStore.match(_PROFILES_DIR, "*.yaml")}
     for directory in filter(None, os.getenv("RESEARCHER_PROFILES", "").split(os.pathsep)):
-        profiles.update(p.stem for p in Path(directory).expanduser().glob("*.yaml"))
+        profiles.update(p.stem for p in FileStore.match(Path(directory).expanduser(), "*.yaml"))
     if manifest := os.environ.get("RESEARCHER_PROVIDER"):
         from researcher import Plugin
         profiles.update(Plugin(manifest).call("catalog")["profiles"])

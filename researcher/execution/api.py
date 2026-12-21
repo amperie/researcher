@@ -1,9 +1,7 @@
 """Private, single-operator execution API. The public authoring API stays separate."""
 from contextlib import asynccontextmanager
 import hmac
-import json
-import os
-import secrets
+from researcher.storage import FileStore
 from typing import Literal
 from fastapi import FastAPI, Depends, Header, HTTPException, Query
 from .queue import Conflict
@@ -72,12 +70,8 @@ def main():
     import uvicorn
     folder=home()
     folder.mkdir(mode=0o700,parents=True,exist_ok=True)
-    config=json.loads((folder/'config.json').read_bytes())
-    secret=folder/'token'
-    if not secret.exists():
-        with os.fdopen(os.open(secret,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),'w') as out:
-            out.write(secrets.token_urlsafe(48))
-    app=create(folder,secret.read_text().strip())
+    config = FileStore.load(folder / "config.json")
+    app = create(folder, FileStore.service_token(folder))
     uvicorn.run(app,host='127.0.0.1',port=config.get('port',8092),access_log=False)
 
 

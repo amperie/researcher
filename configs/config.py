@@ -10,6 +10,7 @@ configs/profiles/<name>.yaml — not here.
 from __future__ import annotations
 
 import os
+from researcher.storage import FileStore, runtime_path
 import re
 import sys
 from functools import lru_cache
@@ -54,7 +55,7 @@ def _load_dotenv(path: str | Path | None = None) -> None:
     path = Path(path) if path is not None else _ENV_PATH
     if not path.exists():
         return
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in FileStore.text(path, encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -86,7 +87,6 @@ def _walk(obj: object) -> object:
 
 def _normalise_dev_root(data: dict) -> None:
     dev_root = str(data.get("dev_root") or "dev").strip() or "dev"
-    from researcher.storage import runtime_path
     dev_root = str(runtime_path(dev_root))
     data["dev_root"] = dev_root
     if data.get("artifact_store_root") in (None, "", "dev/artifacts"):
@@ -99,7 +99,7 @@ def _normalise_dev_root(data: dict) -> None:
 def get_config() -> SimpleNamespace:
     """Return the singleton runtime config, loaded from configs/config.yaml."""
     _load_dotenv()
-    raw = yaml.safe_load(_CONFIG_PATH.read_text(encoding="utf-8"))
+    raw = yaml.safe_load(FileStore.text(_CONFIG_PATH, encoding="utf-8"))
     data: dict = _walk(raw)
     _normalise_dev_root(data)
 

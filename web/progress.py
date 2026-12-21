@@ -1,18 +1,13 @@
 """Read-only workspace projections. UI identifiers never become arbitrary file paths."""
 from datetime import datetime,timezone
 from pathlib import Path
-import json
+from researcher.journal import CampaignJournal
 import re
 from fastapi import APIRouter,HTTPException
-try:
-    from core.execution import Researcher
-    from core.execution.sdk import home
-except ModuleNotFoundError as exc:
-    if exc.name!='core.execution':raise
-    Researcher=None
-    def home():return Path.home()/'.researcher-execution'
+from researcher.execution.queue import QueueReader
+from researcher.execution.sdk import home, public
 from core.graph.history import safe
-from researcher.storage import runtime_path
+from researcher.storage import FileStore, runtime_path
 from navigator.archive import identity,label,ROOT,workflow_coverage
 
 router=APIRouter(prefix='/workspace')
@@ -23,7 +18,7 @@ def iso(t):
 
 
 def read(path):
-    return json.loads(path.read_text(encoding='utf-8-sig'))
+    return FileStore.load(path)
 
 
 def row(key,title,profile,status,last,kind,count=1,**kw):
@@ -37,7 +32,7 @@ def step(title,stage,status,summary,date='',source='',state=None,groups=None,**k
 
 def history(root):
     families={}
-    for file in sorted(runtime_path(root/'dev/state').glob('*/history/*.json')):
+    for file in sorted(FileStore.match(runtime_path(root/'dev/state'), '*/history/*.json')):
         try:
             item=read(file)
             s=item['state']
@@ -118,9 +113,7 @@ def execution(j,events,*,local=True):
         if local and (current or done):
             log_path=home()/j['id']/(name+'.log')
             if re.fullmatch(r'[a-zA-Z0-9_-]+',name) and log_path.is_file():
-                with log_path.open('rb') as f:
-                    f.seek(max(0,log_path.stat().st_size-8192))
-                    lines=f.read().decode('utf8','replace').splitlines()
+                lines = FileStore.tail(log_path).splitlines()
                 progress=[x[:200] for x in lines if re.match(r'^(?:step [0-9]|observations |training |Loading|[a-zA-Z0-9_.-]+ [0-9]+ / [0-9]+|passed )',x)]
                 if progress:result={**result,'progress_log':progress[-30:]}
         steps.append(step(title,name,status,summary,logs[-1]['at'] if logs else '',
@@ -147,13 +140,15 @@ def campaign_trials(key,loops,profile):
     return list(attempts.values())
 
 
-def sdk():
-    if Researcher and (home()/'queue.db').exists() and (home()/'config.json').exists():return Researcher()
+def execution_queue():
+    path = home() / "queue.db"
+    if path.is_file() and (home() / "config.json").is_file():
+        return QueueReader(path)
 
 
 @router.get('/devices')
 def devices():
-    client=sdk()
+    client=execution_queue()
     items=client.workers() if client else []
     for _, plugin in extensions():
         if plugin and "explorer.devices" in plugin.methods:
@@ -195,8 +190,8 @@ def provider_row(source,item):
 def runs(live:bool=False):
     rows=[];alerts=[]
     try:
-        client=sdk()
-        for j in client.jobs(500) if client else []:
+        client=execution_queue()
+        for j in client.listing(500) if client else []:
             rows.append(row('job-'+j['id'],label(j['request']['task']),j['host'] or 'Auto',j['state'],
                 iso(j['updated']),'Execution',subtitle=j['request']['request_id'],campaign_id=j['request'].get('campaign_id'),requestMode=j['request'].get('mode')))
     except Exception:alerts.append('Execution queue unavailable')
@@ -220,35 +215,24 @@ def runs(live:bool=False):
     return dict(runs=rows,alerts=alerts)
 
 
-def get_job(key):
-    try:
-        client=sdk()
-        if client:return client.job(key[4:])
-    except KeyError:pass
-    raise HTTPException(404,'Unknown execution')
-
-
 @router.get('/runs/{key}')
 def detail(key:str):
-    if key.startswith('job-') and sdk() is not None:
-        job=get_job(key)
-        result=execution(job.status(),job.events())
-        return safe(result)
+    if key.startswith("job-") and (queue := execution_queue()):
+        try:
+            return safe(execution(public(queue.get(key[4:])), queue.events(key[4:])))
+        except KeyError:
+            pass  # Provider-backed execution IDs share this prefix.
     if key.startswith('history-'):
         items=history(ROOT).get(key)
         if items:return safe(timeline(key,items))
     if key.startswith("journal-") and key[8:] in journals():
-        import sqlite3
-        from contextlib import closing
         path = journals()[key[8:]]
-        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
-            steps=[]
-            for i, raw in db.execute("select step,state from evidence order by step"):
-                state=json.loads(raw)
-                view=state.pop("_view",{})
-                steps.append(step(view.get("title",f"Step {i}"),str(i),"recorded",view.get("summary",""),
-                    state=state,output=state,metrics=view.get("metrics",{}),presentation=view.get("presentation",{}),
-                    total=view.get("total"),files=view.get("files",[])))
+        steps = []
+        for i, state in CampaignJournal(path).steps():
+            view=state.pop("_view",{})
+            steps.append(step(view.get("title",f"Step {i}"),str(i),"recorded",view.get("summary",""),
+                state=state,output=state,metrics=view.get("metrics",{}),presentation=view.get("presentation",{}),
+                total=view.get("total"),files=view.get("files",[])))
         return safe(dict(id=key,title=key[8:],profile=journal_profile(path),loops=[dict(title=key[8:],steps=steps)]))
     return extension(key,"explorer.detail")
 
@@ -268,42 +252,25 @@ def extensions():
 
 
 def journal_row(name,path):
-    import sqlite3
-    from contextlib import closing
     key="journal-"+name
     profile=journal_profile(path)
     last=iso(path.stat().st_mtime)
     trials=[]
-    try:
-        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
-            results=db.execute("""select step,json_extract(state,'$._view.title'),
-                json_type(state,'$._view.metrics') from evidence order by step""")
-            for index,(step_id,title,metrics) in enumerate(results):
-                if metrics=='object':
-                    trials.append(row(f"{key}-trial-{step_id}",title or f"Step {step_id}",profile,
-                        "recorded",last,"Trial",parent=key,loop=0,step=index,number=len(trials)+1))
-    except sqlite3.Error:
-        pass
+    for index, step_id, title in CampaignJournal(path).trials():
+        trials.append(row(f"{key}-trial-{step_id}",title or f"Step {step_id}",profile,
+            "recorded",last,"Trial",parent=key,loop=0,step=index,number=len(trials)+1))
     return row(key,name,profile,"recorded",last,"Campaign",coverage="journal",trials=trials)
 
 
 def journal_profile(path):
-    import sqlite3
-    from contextlib import closing
-    try:
-        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
-            row=db.execute("""select json_extract(state,'$._view.profile') from evidence
-                where json_type(state,'$._view.profile')='text' order by step limit 1""").fetchone()
-            return row[0] if row and row[0] else "Campaign"
-    except sqlite3.Error:
-        return "Campaign"
+    return CampaignJournal(path).profile()
 
 
 def journals():
     import os
     if os.getenv("RESEARCHER_JOURNALS")=="":return {}
     root = runtime_path(os.environ.get("RESEARCHER_JOURNALS","dev/journals")).resolve()
-    return {p.stem:p for p in root.glob("*.db") if p.is_file() and not p.is_symlink() and p.resolve().parent == root}
+    return {p.stem:p for p in FileStore.match(root, "*.db") if p.is_file() and not p.is_symlink() and p.resolve().parent == root}
 
 
 def extension(key, method, **params):

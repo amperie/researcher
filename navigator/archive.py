@@ -3,7 +3,7 @@ import hashlib
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from researcher.storage import runtime_path
+from researcher.storage import FileStore, runtime_path
 import json
 
 from .evidence import attach_jobs, local_code, lookup
@@ -81,9 +81,9 @@ def collect(root=ROOT, mongo=True):
                 index.setdefault((profile,key,data[key]),{})[(family,loop)]=f["loops"][loop]
         steps.append(dict(state={k:v for k,v in data.items() if k in FIELDS or k in ("research_direction","research_mode","trial_context","status","director_history")},date=str(date or ""),stage=label(stage),title=title,summary=summary,groups=groups,source=source))
 
-    for path in sorted((runtime_path(root/"dev/state")).glob("*/after_*.json")):
+    for path in sorted(FileStore.match(runtime_path(root/"dev/state"), "*/after_*.json")):
         try:
-            data=json.loads(path.read_text("utf-8-sig"))
+            data=FileStore.load(path)
             stage=path.stem[6:]
             keys=[k for k,s in STAGES.items() if s==stage]
             keys += {"store_results":["experiment_results"],"rank_next_steps":["next_steps"],"prepare_experiment":["experiment_artifacts"]}.get(stage,[])
@@ -97,35 +97,28 @@ def collect(root=ROOT, mongo=True):
         from core.utils.profile_loader import list_profiles, load_profile_cached as load_profile
         profiles = list_profiles()
     if mongo and profiles:
-        from configs.config import get_config
-        from pymongo import MongoClient
-        from pymongo.errors import PyMongoError
+        from core.results import ArchiveUnavailable, ExperimentStore
+        def configured_profiles():
+            for profile in profiles:
+                config = load_profile(profile)
+                prompts[profile] = config.get("prompts") or {}
+                yield profile, config
         try:
-            with MongoClient(get_config().mongo_url,serverSelectionTimeoutMS=2500) as client:
-                client.admin.command("ping")
-                for profile in profiles:
-                    config=load_profile(profile)
-                    prompts[profile]=config.get("prompts") or {}
-                    cfg=config.get("storage",{})
-                    db=cfg.get("mongodb_results_db","researcher_results")
-                    for memory in (True,False):
-                        col=client[cfg.get("memory_mongodb_db",db) if memory else db][cfg.get("memory_mongodb_collection","memory_records") if memory else cfg.get("mongodb_results_collection","experiments")]
-                        query={"domain":profile} if memory else {"profile":profile}
-                        for r in col.find(query):
-                            if not memory and r.get("snapshot") and r.get("condition"):continue
-                            data={**(r.get("metadata") or {}),**(r.get("content") or {})} if memory else r
-                            if memory and not (data.get("root_run_family_id") or r.get("object_type") in ("pipeline_run","experiment_result")):
-                                pending.append((profile,r,data))
-                                continue
-                            if memory and r.get("record_id"):
-                                data["inspector_record_id"]=str(r["record_id"])
-                            kind=r.get("object_type","experiment_result")
-                            title=r.get("title") or data.get("proposal_name") or label(kind)
-                            groups={FIELDS[k]:list(fields(data[k],FIELDS[k])) for k in FIELDS if data.get(k)}
-                            if not groups and memory:
-                                groups={"Details":list(fields(r.get("content") or {}))}
-                            add(profile,data,r.get("created_at") or r.get("inserted_at"),kind,title,r.get("summary") or data.get("assessment") or "Saved experiment evidence.",groups,"Research memory" if memory else "Experiment archive",data.get("experiment_id") or str(r["_id"]))
-        except PyMongoError:
+            for profile, memory, r in ExperimentStore.archive(configured_profiles()):
+                if not memory and r.get("snapshot") and r.get("condition"):continue
+                data={**(r.get("metadata") or {}),**(r.get("content") or {})} if memory else r
+                if memory and not (data.get("root_run_family_id") or r.get("object_type") in ("pipeline_run","experiment_result")):
+                    pending.append((profile,r,data))
+                    continue
+                if memory and r.get("record_id"):
+                    data["inspector_record_id"]=str(r["record_id"])
+                kind=r.get("object_type","experiment_result")
+                title=r.get("title") or data.get("proposal_name") or label(kind)
+                groups={FIELDS[k]:list(fields(data[k],FIELDS[k])) for k in FIELDS if data.get(k)}
+                if not groups and memory:
+                    groups={"Details":list(fields(r.get("content") or {}))}
+                add(profile,data,r.get("created_at") or r.get("inserted_at"),kind,title,r.get("summary") or data.get("assessment") or "Saved experiment evidence.",groups,"Research memory" if memory else "Experiment archive",data.get("experiment_id") or str(r["_id"]))
+        except ArchiveUnavailable:
             alerts.append("MongoDB is unavailable. Only local checkpoints are shown." if not any(s["source"]!="Saved checkpoint (file date)" for f in families.values() for l in f["loops"].values() for s in l["steps"]) else "MongoDB stopped responding. Some records are missing.")
     for profile,record,data in pending:
         target=lookup(index,profile,data)

@@ -1,4 +1,5 @@
 """Resolve local research context once per profile, before any model calls."""
+from researcher.storage import FileStore
 from pathlib import Path
 import re
 
@@ -25,22 +26,22 @@ def _documents(source, base):
         raise ValueError(f"Unsupported context source: {kind}")
     path = base / source["path"]
     if kind == "file":
-        yield source.get("name", path.name), path.read_text(encoding="utf-8-sig")
+        yield source.get("name", path.name), FileStore.text(path, encoding="utf-8-sig")
         return
 
     include = _strings(source.get("include", ["**/*.md"]), "include")
     exclude = _strings(source.get("exclude", []), "exclude")
     if not path.is_dir() or any(Path(p).is_absolute() or ".." in Path(p).parts for p in include + exclude):
         raise ValueError(f"Invalid context directory or include pattern: {path}")
-    files = sorted({f for pattern in include for f in path.glob(pattern) if f.is_file()})
-    excluded = {f for pattern in exclude for f in path.glob(pattern)}
+    files = sorted({f for pattern in include for f in FileStore.match(path, pattern) if f.is_file()})
+    excluded = {f for pattern in exclude for f in FileStore.match(path, pattern)}
     for file in files:
         relative = file.relative_to(path).as_posix()
         if file in excluded or any(parent in excluded for parent in file.parents):
             continue
         if not file.resolve().is_relative_to(path.resolve()):
             raise ValueError(f"Context file outside directory: {file}")
-        yield f"{source.get('name', path.name)}/{relative}", file.read_text(encoding="utf-8-sig")
+        yield f"{source.get('name', path.name)}/{relative}", FileStore.text(file, encoding="utf-8-sig")
 
 
 def build_context(config, profile_path):
@@ -64,7 +65,7 @@ def build_context(config, profile_path):
             if name in loaded:
                 continue
             path = packages / f"{name}.yaml"
-            collect(yaml.safe_load(path.read_text(encoding="utf-8")), packages, (*stack, name))
+            collect(yaml.safe_load(FileStore.text(path, encoding="utf-8")), packages, (*stack, name))
             loaded.add(name)
         if "max_tokens" in spec:
             limits["*"] = spec["max_tokens"]

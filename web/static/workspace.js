@@ -198,6 +198,7 @@ function list(){
  const flat=()=>hits.sort(byDate).slice(0,cap).map(runCard).join('')+(hits.length>cap?'<button id="more">Show more runs</button>':'')
  box.innerHTML=hits.length?(nav.all?flat():treeHTML(hits,filtered)):'<p>No matches. Try fewer filters.</p><button id="reset">Reset filters</button>'
  box.scrollTop=offset
+ return hits
 }
 function merge(){
  const live=r=>r.status==='running'?2:tone(r.status)==='live'?1:0
@@ -268,7 +269,7 @@ async function openRun(r,focus=true,deep=false){
  $('heading').textContent=cut(friendly(r.title),148);showOrigin(r)
  $('question').value='';$('answer').textContent=''
  $('main').scrollTop=0;$('flow').replaceChildren();$('detail').replaceChildren()
- if(focus){$('heading').focus();document.body.classList.remove('browsing')}
+ if(focus){document.body.classList.remove('browsing');$('heading').focus()}
  list()
  if(r.record){
    $('inspector').hidden=false;$('subtitle').textContent='';$('runView').style.display='none';$('emptyState').style.display='';$('emptyState').textContent='Loading record…'
@@ -672,7 +673,7 @@ async function preview(f){
      const draw=()=>{$('answers').innerHTML=value.filter(x=>!$('errorsOnly').checked||!x.correct).map(x=>'<article class="question"><b>'+esc(x.id)+' · '+(x.correct?'Correct':'Incorrect')+'</b><p>'+esc(x.question??'Question not recorded')+'</p>Expected <b>'+esc(x.expected??'Not recorded')+'</b> · Generated <code>'+esc(x.generated??x.text??'Not recorded')+'</code></article>').join('')||note('No incorrect answers.')}
      $('errorsOnly').onchange=draw;draw()
    }
- }catch{$('payload').textContent='Artifact missing or unavailable on this host.'}
+ }catch{if(version===previewSerial)$('payload').textContent='Artifact missing or unavailable on this host.'}
 }
 
 function reset(){
@@ -718,7 +719,17 @@ $('recordButton').onclick=()=>{
  }
 }
 $('refresh').onclick=()=>{target=new URLSearchParams(location.hash.slice(1));if(active&&!active.record)openRun(active,false,true);load(true)}
-$('browse').onclick=()=>document.body.classList.toggle('browsing')
+$('browse').onclick=()=>{
+ document.body.classList.add('browsing')
+ $('filter').focus()
+}
+$('backToRun').onclick=()=>{
+ document.body.classList.remove('browsing')
+ $('browse').focus()
+}
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&document.body.classList.contains('browsing')&&!q('dialog[open]'))$('backToRun').click()
+})
 $('tools').onclick=async()=>{
  $('system').showModal()
  try{
@@ -746,9 +757,10 @@ setInterval(async()=>{
  if(document.hidden||polling||loading)return
  polling=true
  try{
-  const res=await get('/workspace/runs?live=true')
+  const rev=revision,res=await get('/workspace/runs?live=true')
+  if(rev!==revision)return
   const ids=new Set(res.runs.map(r=>r.id))
-  sources.workspace=[...res.runs,...(sources.workspace||[]).filter(r=>r.kind!=='Execution'&&!ids.has(r.id))]
+  sources.workspace=[...res.runs,...(sources.workspace||[]).filter(r=>!ids.has(r.id)&&(r.kind!=='Execution'||res.alerts?.length))]
   const r=res.runs.find(r=>r.id===active?.id)
   if(r&&run&&(active.last!==r.last||follow&&r.status==='running')){
     const n=serial,data=await get('/workspace/runs/'+r.id)

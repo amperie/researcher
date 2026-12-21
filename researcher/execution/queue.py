@@ -10,7 +10,50 @@ class Conflict(ValueError):
     pass
 
 
-class Queue:
+class QueueReader:
+    """Read a configured queue without starting a scheduler or creating tables."""
+
+    def __init__(self, path):
+        self.path = path.resolve()
+
+    @contextmanager
+    def transaction(self):
+        db = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=5)
+        try:
+            db.execute("BEGIN")
+            yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def read(db, job):
+        row = db.execute("SELECT data FROM jobs WHERE id=?", (job,)).fetchone()
+        if not row:
+            raise KeyError(job)
+        return json.loads(row[0])
+
+    def get(self, job):
+        with self.transaction() as db:
+            return self.read(db,job)
+
+    def listing(self, limit=100):
+        with self.transaction() as db:
+            return [json.loads(r[0]) for r in db.execute(
+                "SELECT data FROM jobs ORDER BY created DESC LIMIT ?", (limit,))]
+
+    def events(self, job):
+        with self.transaction() as db:
+            self.read(db,job)
+            return [dict(at=t, **json.loads(d)) for t,d in db.execute(
+                "SELECT at,data FROM events WHERE job=? ORDER BY id", (job,))]
+
+    def workers(self):
+        with self.transaction() as db:
+            return [dict(name=n,seen=t,online=time.time()-t<60,**json.loads(d))
+                    for n,t,d in db.execute("SELECT * FROM workers")]
+
+
+class Queue(QueueReader):
     def __init__(self, path):
         self.path = path
         with self.transaction() as db:
@@ -31,13 +74,6 @@ class Queue:
             db.commit()
         finally:
             db.close()
-
-    @staticmethod
-    def read(db, job):
-        row = db.execute("SELECT data FROM jobs WHERE id=?", (job,)).fetchone()
-        if not row:
-            raise KeyError(job)
-        return json.loads(row[0])
 
     @staticmethod
     def write(db, j, message):
@@ -68,21 +104,6 @@ class Queue:
                      attempts=0, worker=None, lease=None, ready=0, results={})
             return self.write(db,j,'submitted')
 
-    def get(self, job):
-        with self.transaction() as db:
-            return self.read(db,job)
-
-    def listing(self, limit=100):
-        with self.transaction() as db:
-            return [json.loads(r[0]) for r in db.execute(
-                "SELECT data FROM jobs ORDER BY created DESC LIMIT ?", (limit,))]
-
-    def events(self, job):
-        with self.transaction() as db:
-            self.read(db,job)
-            return [dict(at=t, **json.loads(d)) for t,d in db.execute(
-                "SELECT at,data FROM events WHERE job=? ORDER BY id", (job,))]
-
     def change(self, job, action, priority=None):
         with self.transaction() as db:
             j = self.read(db,job)
@@ -100,11 +121,6 @@ class Queue:
     def heartbeat(self, name, info):
         with self.transaction() as db:
             db.execute("INSERT OR REPLACE INTO workers VALUES(?,?,?)",(name,time.time(),json.dumps(info)))
-
-    def workers(self):
-        with self.transaction() as db:
-            return [dict(name=n,seen=t,online=time.time()-t<60,**json.loads(d))
-                    for n,t,d in db.execute("SELECT * FROM workers")]
 
     def claim(self, worker, host, accepts, device=None):
         with self.transaction() as db:

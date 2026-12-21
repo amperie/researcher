@@ -18,7 +18,7 @@ def test_direct_frontend(monkeypatch):
         [{"correct": True}],
     ]
     monkeypatch.setattr(progress, "extensions", lambda: [("", provider)])
-    monkeypatch.setattr(progress, "sdk", lambda: None)
+    monkeypatch.setattr(progress, "execution_queue", lambda: None)
     monkeypatch.setattr(progress, "history", lambda _: {})
     monkeypatch.setenv("RESEARCHER_JOURNALS", "")
     with TestClient(app) as ui:

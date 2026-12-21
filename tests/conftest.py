@@ -19,6 +19,9 @@ def isolate_node_storage(request, monkeypatch):
     """
     if not (request.node.path.name.startswith("test_node_")):
         return
+    from core.results import ExperimentStore, TrackingStore
+    monkeypatch.setattr(ExperimentStore, "save", MagicMock(return_value="test-document"))
+    monkeypatch.setattr(TrackingStore, "publish", MagicMock(return_value="test-run"))
     import mlflow
     for name in ("set_tracking_uri", "set_experiment", "start_run", "log_params", "log_metrics", "set_tags", "log_dict", "log_text", "log_figure", "log_artifact"):
         monkeypatch.setattr(mlflow, name, MagicMock())

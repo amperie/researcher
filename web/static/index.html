@@ -9,9 +9,10 @@
 <nav><span id="sync" role="status">Connecting…</span><button id="refresh">↻ Refresh</button><button id="tools">System</button></nav></header>
 <div class="workspace"><aside class="library">
 <div class="filters">
+<button id="backToRun">← Back to details</button>
 <div class="line"><h2>Runs</h2><span class="count" id="count"></span></div>
 <div id="runModes" role="group" aria-label="Browse runs"><button id="treeMode" aria-pressed="true">Campaign tree</button><button id="allMode" aria-pressed="false">All Runs</button></div>
-<label class="search"><span class="sr">Find runs</span><input type="search" id="filter" placeholder="Search runs and profiles"></label>
+<label class="search"><span class="sr">Find runs</span><input type="search" id="filter" placeholder="Search runs, profiles or IDs"></label>
 <div class="pair">
 <label><span class="sr">Source</span><select id="source"><option value="">All sources</option><option>Execution</option><option>Study</option><option>Research</option><option>Archive</option><option>Record</option></select></label>
 <label><span class="sr">State</span><select id="status"><option value="">All states</option><option value="live">In progress</option><option value="done">Completed</option><option value="issues">Needs attention</option><option value="recorded">Recorded</option></select></label>
@@ -26,7 +27,7 @@
 <button id="clear">Clear filters</button></details></div>
 <div id="list" aria-label="Research runs"><p>Loading runs…</p></div></aside>
 <main class="content" id="main">
-<div id="alerts"></div>
+<div id="alerts" role="alert"></div>
 <div class="line crumb"><button id="browse">☰ Runs</button><span id="origin"></span><button id="copy" hidden>Copy link</button></div>
 <h1 id="heading" tabindex="-1">Loading experiments…</h1>
 <div id="subtitle"></div><div id="overview"></div>

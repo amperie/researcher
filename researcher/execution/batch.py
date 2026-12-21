@@ -1,6 +1,7 @@
 """Execute a provider's trusted job plan in a journal-specific queue."""
 import hashlib
 import json
+from researcher.storage import FileStore
 from pathlib import Path
 import re
 import sys
@@ -53,7 +54,7 @@ class Batch:
 
     def result(self,j):
         path=self.folder/j['id']/'run.log'
-        with path.open('rb') as f:
+        with FileStore.stream(path, 'rb') as f:
             last=None
             for line in f:
                 if line.strip():last=line

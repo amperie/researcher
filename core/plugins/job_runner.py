@@ -15,6 +15,7 @@ runners.
 """
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import argparse
 import importlib
 import json
@@ -74,21 +75,19 @@ class LocalProcessRunner:
         env = os.environ.copy()
         env.update(job_spec.get("env") or {})
         env.setdefault("RESEARCH_LOG_CONFIG", _LOG_CONFIG_PATH)
-        stdout = (job_dir / "stdout.log").open("a", encoding="utf-8")
-        stderr = (job_dir / "stderr.log").open("a", encoding="utf-8")
-        subprocess.Popen(
-            cmd,
-            cwd=str(_ROOT),  # project root so configs/config.yaml and core.* modules resolve
-            env=worker_env(env),
-            stdout=stdout,
-            stderr=stderr,
-            stdin=subprocess.DEVNULL,
-            text=True,
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-            close_fds=False,
-        )
-        stdout.close()
-        stderr.close()
+        with (FileStore.stream(job_dir / "stdout.log", "a") as stdout,
+              FileStore.stream(job_dir / "stderr.log", "a") as stderr):
+            subprocess.Popen(
+                cmd,
+                cwd=str(_ROOT),  # project root so configs/config.yaml and core.* modules resolve
+                env=worker_env(env),
+                stdout=stdout,
+                stderr=stderr,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+                close_fds=False,
+            )
 
         return self.check({"job_id": job_id, "job_dir": str(job_dir)})
 
@@ -184,7 +183,7 @@ def run_job(job_dir: str) -> None:
         _write_json(root / "status.json", _status(job_id, "succeeded", spec))
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
-        with (root / "stderr.log").open("a", encoding="utf-8") as fh:
+        with FileStore.stream(root / "stderr.log", "a", encoding="utf-8") as fh:
             fh.write(traceback.format_exc())
             fh.write("\n")
         _write_json(root / "status.json", _status(job_id, "failed", spec, error=error))
@@ -200,7 +199,7 @@ def _ray_run_job(spec: dict[str, Any]) -> dict[str, Any]:
     stderr_path = job_dir / "stderr.log"
 
     try:
-        with stdout_path.open("a", encoding="utf-8") as stdout, stderr_path.open("a", encoding="utf-8") as stderr:
+        with FileStore.stream(stdout_path, "a", encoding="utf-8") as stdout, FileStore.stream(stderr_path, "a", encoding="utf-8") as stderr:
             proc = subprocess.run(
                 cmd,
                 cwd=spec.get("cwd") or None,
@@ -429,11 +428,11 @@ def _status(
 
 
 def _read_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return FileStore.load(path)
 
 
 def _write_json(path: Path, value: Any) -> None:
-    path.write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
+    FileStore.write(path, json.dumps(value, indent=2, default=str), encoding="utf-8")
 
 
 def main() -> None:

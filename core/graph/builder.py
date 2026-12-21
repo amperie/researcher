@@ -5,6 +5,7 @@ Each step is wrapped so it receives both state and the loaded profile dict.
 """
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import functools
 import json
 from typing import Callable
@@ -81,7 +82,7 @@ def _write_state_snapshot(profile_name: str, node_name: str, state: dict) -> Non
             log.debug("builder | Skipping non-serialisable key %r for snapshot %s", key, step_name)
     out_path = dev_path("state", profile_name, f"after_{step_name}.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(serialisable, indent=2, default=str), encoding="utf-8")
+    FileStore.snapshot(out_path, serialisable)
 
 
 def pipeline_steps(profile: dict) -> list[str]:

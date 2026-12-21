@@ -1,5 +1,6 @@
 """Stage read-only result copies locally before exposing them to publication."""
 import os
+from researcher.storage import FileStore
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,7 +15,7 @@ def retrieve(host,relative,target,patterns):
             src=f"{host['ssh']}:{host['cwd']}/{relative}/{pattern}"
             subprocess.run(['scp','-q','-o','BatchMode=yes','-o','ConnectTimeout=8',
                             '-i',os.path.expanduser(host['identity']),src,str(dest)],check=True,timeout=240)
-        for f in Path(temp).rglob('*'):
+        for f in FileStore.match(temp, '**/*'):
             if f.is_file():
                 final=target/f.relative_to(temp)
                 final.parent.mkdir(parents=True,exist_ok=True)

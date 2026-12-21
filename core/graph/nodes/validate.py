@@ -9,6 +9,7 @@ implementation up to ``validate.max_fix_retries``.
 """
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import ast
 import json
 from core.utils.stdio import worker_env
@@ -79,7 +80,7 @@ def validate_node(state: ResearchState, profile: dict) -> dict:
             })
             continue
 
-        code = Path(script_path).read_text(encoding="utf-8")
+        code = FileStore.text(Path(script_path), encoding="utf-8")
         test_file = test_output_dir / f"test_{class_name}.py"
 
         try:
@@ -93,7 +94,7 @@ def validate_node(state: ResearchState, profile: dict) -> dict:
                 scan_context=scan_context,
                 code=code,
             )
-            test_file.write_text(test_code, encoding="utf-8")
+            FileStore.write(test_file, test_code, encoding="utf-8")
             log.info("validate_node | %s test file written - %s", test_source, test_file)
         except Exception as exc:
             log.error("validate_node | Test creation failed for %r: %s", class_name, exc)
@@ -192,7 +193,7 @@ def validate_node(state: ResearchState, profile: dict) -> dict:
                 ])
                 fixed_code = extract_python_source(fix_resp.content)
                 validate_python_source(fixed_code, expected_class_name=class_name)
-                Path(script_path).write_text(fixed_code, encoding="utf-8")
+                FileStore.write(Path(script_path), fixed_code, encoding="utf-8")
                 current_code = fixed_code
                 log.info("validate_node | Fixed code written - %s", script_path)
             except Exception as exc:

@@ -1,6 +1,7 @@
 """Stdlib client for scripts and external automation."""
 import json
 import os
+from researcher.storage import FileStore
 from pathlib import Path
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -9,7 +10,7 @@ from uuid import uuid4
 class Client:
     def __init__(self, url='http://127.0.0.1:8092', token=None):
         folder=Path(os.getenv('RESEARCHER_EXECUTION_HOME',Path.home()/'.researcher-execution'))
-        self.token=token or (folder/'token').read_text().strip()
+        self.token=token or FileStore.text(folder/'token').strip()
         self.url=url.rstrip('/')+'/v1/'
 
     def request(self, path, body=None):

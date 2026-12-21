@@ -1,6 +1,7 @@
 """Research pipeline CLI."""
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import argparse
 import json
 import sys
@@ -104,7 +105,7 @@ def _write_state_snapshot(profile_name: str, step_name: str, state: dict[str, An
             log.debug("main | Skipping non-serialisable key %r", key)
     out_path = dev_path("state", profile_name, f"after_{step_name}.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(serialisable, indent=2, default=str), encoding="utf-8")
+    FileStore.snapshot(out_path, serialisable)
 
 
 def _format_brainstorm_cli_output(text: str) -> str:
@@ -788,7 +789,7 @@ def _load_resume_snapshot(
     if not path.exists():
         raise ValueError(f"Resume snapshot not found: {path}")
     try:
-        state = json.loads(path.read_text(encoding="utf-8"))
+        state = FileStore.load(path)
     except json.JSONDecodeError as exc:
         raise ValueError(f"Resume snapshot is not valid JSON: {path}: {exc}") from exc
     if not isinstance(state, dict):
@@ -946,7 +947,7 @@ def _edit_brainstorm_plan(state: dict[str, Any], brainstorm_cfg: dict[str, Any])
     print(f"Opening plan in {editor!r} — save and close to apply changes.")
     try:
         subprocess.run(shlex.split(editor) + [tmp_path], check=False)
-        edited_text = _Path(tmp_path).read_text(encoding="utf-8")
+        edited_text = FileStore.text(_Path(tmp_path), encoding="utf-8")
     except Exception as exc:
         print(f"Editor error: {exc}", file=sys.stderr)
         return state

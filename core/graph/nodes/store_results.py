@@ -14,11 +14,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import json
-from pathlib import Path
+from researcher.storage import FileStore
 
-import mlflow
-import pymongo
+from core.results import ExperimentStore, TrackingStore
 
 from configs.config import get_config
 from core.graph.state import ResearchState
@@ -50,8 +48,6 @@ def store_results_node(state: ResearchState, profile: dict) -> dict:
     storage_cfg = profile.get("storage") or {}
     mlflow_experiment = storage_cfg.get("mlflow_experiment", "researcher_experiments")
     local = storage_cfg.get("local_results_dir")
-    mongo_db = storage_cfg.get("mongodb_results_db", "researcher_results")
-    mongo_collection = storage_cfg.get("mongodb_results_collection", "experiments")
     cfg = get_config()
     stored_ids: list[str] = []
     errors = list(state.get("errors") or [])
@@ -76,27 +72,9 @@ def store_results_node(state: ResearchState, profile: dict) -> dict:
             log.info("store_results_node | Reusing existing MLflow run - %s", mlflow_run_id)
         else:
             try:
-                mlflow.set_tracking_uri(cfg.mlflow_uri)
-                mlflow.set_experiment(mlflow_experiment)
-                with mlflow.start_run(run_name=f"{proposal_name}_{experiment_id[:8]}") as run:
-                    mlflow.log_params({
-                        "proposal_name": proposal_name,
-                        "research_direction": direction[:250],
-                    })
-                    numeric = {k: v for k, v in metrics.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
-                    if numeric:
-                        mlflow.log_metrics(numeric)
-                    model = model_by_exp.get(experiment_id)
-                    if model and model.get("metrics"):
-                        mlflow.log_metrics(
-                            {f"model_{k}": v for k, v in model["metrics"].items() if isinstance(v, (int, float))}
-                        )
-                    mlflow.set_tags({
-                        "experiment_id": experiment_id,
-                        "profile": profile.get("name", ""),
-                        "source": "researcher_pipeline",
-                    })
-                    mlflow_run_id = run.info.run_id
+                mlflow_run_id = TrackingStore.publish(
+                    cfg.mlflow_uri, mlflow_experiment, proposal_name, experiment_id, direction,
+                    metrics, model_by_exp.get(experiment_id), profile.get("name", ""))
                 log.info("store_results_node | MLflow run logged - %s", mlflow_run_id)
             except Exception as exc:
                 log.warning("store_results_node | MLflow failed: %s", exc)
@@ -105,17 +83,13 @@ def store_results_node(state: ResearchState, profile: dict) -> dict:
             result["mlflow_run_id"] = mlflow_run_id
 
         if local:
-            folder = Path(local)
-            folder.mkdir(parents=True, exist_ok=True)
-            with (folder / "results.jsonl").open("a", encoding="utf8") as stream:
-                print(json.dumps(dict(campaign_id=campaign_id, inserted_at=inserted_at,
-                                      direction=direction, result=result), default=str), file=stream)
+            FileStore.append_result(local, dict(campaign_id=campaign_id, inserted_at=inserted_at,
+                                                direction=direction, result=result))
             stored_ids.append(experiment_id)
             continue
 
         # --- MongoDB ---
         try:
-            client = pymongo.MongoClient(cfg.mongo_url)
             doc = {
                 "experiment_id": experiment_id,
                 "proposal_name": proposal_name,
@@ -148,16 +122,9 @@ def store_results_node(state: ResearchState, profile: dict) -> dict:
                 "error": result.get("error"),
                 "persistence_errors": result.get("persistence_errors", []),
             }
-            collection = client[mongo_db][mongo_collection]
-            if profile.get("scientific_research"):
-                collection.replace_one({"experiment_id": experiment_id}, doc, upsert=True)
-                mongo_document_id = str(collection.find_one({"experiment_id": experiment_id}, {"_id": 1})["_id"])
-            else:
-                insert_result = collection.insert_one(doc)
-                mongo_document_id = str(getattr(insert_result, "inserted_id", "") or "")
+            mongo_document_id = ExperimentStore(profile).save(doc, replace=bool(profile.get("scientific_research")))
             if mongo_document_id:
                 result["mongo_document_id"] = mongo_document_id
-            client.close()
             log.info("store_results_node | MongoDB insert - %s", experiment_id)
         except Exception as exc:
             log.warning("store_results_node | MongoDB failed: %s", exc)

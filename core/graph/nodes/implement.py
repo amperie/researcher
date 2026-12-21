@@ -12,6 +12,7 @@ Writes:
 """
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import json
 from pathlib import Path
 
@@ -80,7 +81,7 @@ def implement_node(state: ResearchState, profile: dict) -> dict:
                              or state.get("implementation_retry"))
         if not split and cache_path.exists() and not (state.get("continue_loop") and profile.get("director", {}).get("enabled")):
             try:
-                cached_code = cache_path.read_text(encoding="utf-8")
+                cached_code = FileStore.text(cache_path, encoding="utf-8")
                 validate_python_source(cached_code, expected_class_name=class_name)
                 log.info("implement_node | Cache hit - %s", cache_path)
                 implementation = {
@@ -156,7 +157,7 @@ def implement_node(state: ResearchState, profile: dict) -> dict:
                             exc,
                         )
 
-            cache_path.write_text(code, encoding="utf-8")
+            FileStore.write(cache_path, code, encoding="utf-8")
             log.info("implement_node | Saved %d lines -> %s", len(code.splitlines()), cache_path)
             implementation = {
                 "script_path": str(cache_path),
@@ -246,7 +247,7 @@ def _load_implementation_examples(profile: dict) -> str:
             rendered.append(f"[missing example: {path}] {purpose}")
             continue
         try:
-            code = path.read_text(encoding="utf-8")
+            code = FileStore.text(path, encoding="utf-8")
         except Exception as exc:
             rendered.append(f"[unreadable example: {path}] {exc}")
             continue

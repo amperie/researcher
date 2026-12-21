@@ -2,8 +2,8 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import importlib
-import json
 import os
+from researcher.storage import FileStore
 from pathlib import Path
 import time
 from typing import Literal
@@ -97,7 +97,7 @@ class Researcher:
     def __init__(self,folder:Path|str|None=None,*,hosts=None,adapter=None):
         self.folder=Path(folder or home()).expanduser().resolve()
         if adapter is None:
-            config=json.loads((self.folder/'config.json').read_bytes())
+            config=FileStore.load(self.folder/'config.json')
             config['execution_home']=str(self.folder)
             hosts=config['hosts']
             if "manifest" in config:

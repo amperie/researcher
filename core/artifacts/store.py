@@ -200,6 +200,9 @@ class MongoArtifactMetadataStore:
         if self.client is None:
             self.client = pymongo.MongoClient(self.mongo_url)
 
+    def close(self):
+        self.client.close()
+
     @property
     def collection(self) -> Any:
         return self.client[self.db_name][self.collection_name]
@@ -513,3 +516,55 @@ def _sha256_file(path: Path) -> str:
 def _slug(value: str) -> str:
     normalized = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in value.strip())
     return "_".join(part for part in normalized.split("_") if part) or "artifact"
+
+
+class ArtifactCatalog:
+    """Read metadata for an explorer record without creating a blob backend."""
+
+    @staticmethod
+    def records(profile, refs, proposal_name):
+        cfg = get_config()
+        storage_cfg = profile.get("storage") or {}
+        try:
+            store = MongoArtifactMetadataStore(
+                mongo_url=cfg.mongo_url,
+                db_name=storage_cfg.get("artifacts_mongodb_db") or getattr(cfg, "artifacts_db_name", "researcher_artifacts"),
+                collection_name=storage_cfg.get("artifacts_collection") or getattr(cfg, "artifacts_collection", "artifacts"),
+            )
+        except Exception as exc:
+            return [{"error": str(exc)}]
+
+        try:
+            return ArtifactCatalog._lookup(store, profile, refs, proposal_name)
+        finally:
+            store.close()
+
+    @staticmethod
+    def _lookup(store, profile, refs, proposal_name):
+        artifact_ids = [
+            str(ref.get("artifact_id") or "")
+            for ref in refs
+            if isinstance(ref, dict) and ref.get("artifact_id")
+        ]
+
+        records: list[dict[str, Any]] = []
+        for artifact_id in artifact_ids:
+            try:
+                record = store.get(artifact_id)
+            except Exception as exc:
+                records.append({"artifact_id": artifact_id, "error": str(exc)})
+                continue
+            if record and record.get("profile_name")==profile["name"]:
+                records.append(record)
+
+        if proposal_name:
+            try:
+                for record in store.find({"profile_name":profile["name"],"proposal_name":proposal_name}, limit=200):
+                    artifact_id = str(record.get("artifact_id") or "")
+                    if record.get("profile_name")==profile["name"] and artifact_id and artifact_id not in artifact_ids:
+                        records.append(record)
+                        artifact_ids.append(artifact_id)
+            except Exception as exc:
+                records.append({"proposal_name": proposal_name, "error": str(exc)})
+
+        return records

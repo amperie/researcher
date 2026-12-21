@@ -73,11 +73,15 @@ class MongoMemoryDocumentStore:
     db_name: str
     collection_name: str = "memory_records"
     client: Any | None = None
+    domain: str | None = None
 
     def __post_init__(self) -> None:
         if self.client is None:
             log.debug("memory.backends | Creating Mongo memory client db=%r collection=%r", self.db_name, self.collection_name)
             self.client = pymongo.MongoClient(self.mongo_url)
+
+    def close(self):
+        self.client.close()
 
     @property
     def collection(self) -> Any:
@@ -91,11 +95,19 @@ class MongoMemoryDocumentStore:
             self.db_name,
             self.collection_name,
         )
-        self.collection.replace_one({"record_id": doc["record_id"]}, doc, upsert=True)
+        key = {"record_id": doc["record_id"]}
+        if self.domain:
+            if doc.get("domain") != self.domain:
+                raise ValueError("Memory domain does not match the configured profile")
+            key["domain"] = self.domain
+        self.collection.replace_one(key, doc, upsert=True)
 
     def get(self, record_id: str) -> MemoryRecord | None:
         log.debug("memory.backends | Mongo get memory record id=%r", record_id)
-        doc = self.collection.find_one({"record_id": record_id})
+        key = {"record_id": record_id}
+        if self.domain:
+            key["domain"] = self.domain
+        doc = self.collection.find_one(key)
         if not doc:
             log.debug("memory.backends | Mongo memory record not found id=%r", record_id)
             return None
@@ -104,6 +116,10 @@ class MongoMemoryDocumentStore:
 
     def find(self, filters: dict[str, Any], limit: int = 50) -> list[MemoryRecord]:
         log.debug("memory.backends | Mongo find filters=%s limit=%d", filters, limit)
+        if self.domain:
+            if filters.get("domain", self.domain) != self.domain:
+                return []
+            filters = {**filters, "domain": self.domain}
         docs = list(self.collection.find(filters).limit(limit))
         for doc in docs:
             doc.pop("_id", None)
@@ -540,6 +556,7 @@ def get_memory_document_store(profile: dict[str, Any]) -> MongoMemoryDocumentSto
     log.debug("memory.backends | Using Mongo document store db=%r collection=%r", db_name, collection_name)
     return MongoMemoryDocumentStore(
         mongo_url=cfg.mongo_url,
+        domain=(profile or {}).get("name"),
         db_name=db_name,
         collection_name=collection_name,
     )

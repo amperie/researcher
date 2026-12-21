@@ -1,5 +1,6 @@
 """One scheduler per controller. Worker slots are GPU UUIDs and a publication slot."""
 from concurrent.futures import ThreadPoolExecutor
+from researcher.storage import FileStore
 from pathlib import Path
 import base64
 import json
@@ -94,13 +95,13 @@ class Scheduler:
                 command['env']={**command.get('env',{}),'RESEARCHER_CAMPAIGN_ID':j['request']['campaign_id']}
             args=[sys.executable,'-u',str(GUARD)]
             if 'ssh' in config:
-                code=base64.b64encode(GUARD.read_bytes()).decode()
+                code=base64.b64encode(FileStore.binary(GUARD)).decode()
                 args=ssh(config)+[f"""python3 -u -c 'import base64;exec(base64.b64decode("{code}"))'"""]
             deadline=time.monotonic()+command.pop('timeout',86400)
             logfile=path/(stage+'.log')
             if getattr(self.adapter,'fresh_log',False) and logfile.exists():
                 logfile.replace(path/f'{stage}-{time.time_ns()}.log')
-            with logfile.open('ab') as out:
+            with FileStore.stream(logfile, 'ab') as out:
                 start=out.tell()
                 with subprocess.Popen(args,stdin=subprocess.PIPE,stdout=out,stderr=subprocess.STDOUT) as p:
                     try:
@@ -124,7 +125,7 @@ class Scheduler:
                         try:p.wait(20)
                         except subprocess.TimeoutExpired:p.kill()
             if p.returncode==75:
-                with logfile.open('rb') as source:
+                with FileStore.stream(logfile, 'rb') as source:
                     source.seek(start)
                     busy=source.readline().strip()==b'RESEARCHER_BUSY'
             if ok:

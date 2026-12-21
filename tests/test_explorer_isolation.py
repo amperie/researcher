@@ -10,11 +10,11 @@ from web import progress,service
 
 def test_shared_store(monkeypatch):
     client=mongomock.MongoClient()
-    monkeypatch.setattr(service,'_results_store',lambda _: (client,'db','results'))
+    monkeypatch.setattr('core.results.pymongo.MongoClient', lambda *a, **kw: client)
     for name,value in [('beta',9),('alpha',0)]:
         client.db.results.insert_one(dict(profile=name,experiment_id='same',root_run_family_id='shared',
             proposal_name='same',metrics={'distance':value},proposal={'item':name}))
-    profile=dict(name='alpha',evaluation={'primary_metric':'distance'},explorer={'fields':{'item':'Sample'}})
+    profile=dict(name='alpha',storage=dict(mongodb_results_db='db',mongodb_results_collection='results'),evaluation={'primary_metric':'distance'},explorer={'fields':{'item':'Sample'}})
     rows=service._raw_result_summaries(profile,limit=1,seen_ids=set())
     assert len(rows)==1 and rows[0]['primary_metric_value']==0
     assert rows[0]['display_fields']=={'Sample':'alpha'}
@@ -35,7 +35,7 @@ def test_foreign_records(monkeypatch):
     store=Mock()
     store.find.return_value=[dict(artifact_id='other',profile_name='beta')]
     store.get.return_value=dict(artifact_id='foreign',profile_name='beta')
-    monkeypatch.setattr(service,'MongoArtifactMetadataStore',lambda **kw:store)
+    monkeypatch.setattr('core.artifacts.store.MongoArtifactMetadataStore',lambda **kw:store)
     monkeypatch.setattr(service,'get_config',lambda:SimpleNamespace(mongo_url=''))
     assert not service._artifact_records(ctx.profile,{'blob_refs':[{'artifact_id':'foreign'}]},foreign['metadata'])
 

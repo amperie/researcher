@@ -8,6 +8,7 @@ Usage:
 """
 from __future__ import annotations
 
+from researcher.storage import FileStore
 import argparse
 import json
 import sys
@@ -74,7 +75,7 @@ def _run_once(step_name: str, args: argparse.Namespace) -> None:
         if not path.exists():
             print(f"[run_node] ERROR: state file not found: {path}", file=sys.stderr)
             sys.exit(1)
-        state = json.loads(path.read_text(encoding="utf-8"))
+        state = FileStore.load(path)
         print(f"[run_node] State loaded from: {path}")
     else:
         print("[run_node] Starting with empty state")
@@ -132,7 +133,7 @@ def _run_once(step_name: str, args: argparse.Namespace) -> None:
 
     out_path = Path(args.out) if args.out else _default_state_path(str(profile.get("name") or "default"), step_name)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(serialisable, indent=2, default=str), encoding="utf-8")
+    FileStore.snapshot(out_path, serialisable)
     print(f"[run_node] State saved → {out_path}\n")
 
 
@@ -180,7 +181,7 @@ def main() -> None:
 
     if not args.state_file:
         dev_dir = dev_path("state")
-        fixtures = sorted(dev_dir.rglob("after_*.json")) if dev_dir.exists() else []
+        fixtures = sorted(FileStore.match(dev_dir, "**/"+"after_*.json")) if dev_dir.exists() else []
         if fixtures:
             print("\nAvailable state files:")
             for i, f in enumerate(fixtures, 1):

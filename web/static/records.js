@@ -22,8 +22,27 @@
 
     state.orphanScan = null;
 
+    function handle(id, action, status) {
+      const button = document.getElementById(id);
+      button.addEventListener("click", async () => {
+        const selected = state.selected;
+        button.disabled = true;
+        try {
+          await action();
+        } catch {
+          if (selected === state.selected || status === orphanSummaryEl || id === "loadDiagnostics") {
+            status.textContent = "Request failed. Check the connection and try again.";
+            if (id === "loadDiagnostics") diagnosticsPanelEl.style.display = "";
+          }
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
+
     async function loadDiagnostics() {
       const response = await fetch("/api/diagnostics");
+      if (!response.ok) throw Error("Diagnostics failed");
       const data = await response.json();
       diagnosticsJsonEl.textContent = JSON.stringify(data, null, 2);
       diagnosticsPanelEl.style.display = "";
@@ -34,7 +53,9 @@
       orphanJsonEl.textContent = "";
       deleteOrphansEl.disabled = true;
       const response = await fetch("/api/admin/orphans/scan", { method: "POST" });
+      if (!response.ok) throw Error("Scan failed");
       const data = await response.json();
+      if (!data.totals) throw Error("Missing totals");
       state.orphanScan = data;
       orphanJsonEl.textContent = JSON.stringify(data, null, 2);
       const totals = data.totals || {};
@@ -51,6 +72,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ confirm: true }),
       });
+      if (!response.ok) throw Error("Delete failed");
       const data = await response.json();
       orphanJsonEl.textContent = JSON.stringify(data, null, 2);
       const deleted = data.deleted || {};
@@ -369,7 +391,8 @@
     }
 
     async function saveHandoff() {
-      if (!state.selected) return;
+      const selected = state.selected;
+      if (!selected) return;
       const payload = readHandoffForm();
       handoffStatusEl.textContent = "Saving handoff...";
       const response = await fetch(`/api/runs/${encodeURIComponent(state.selected.profile_name)}/${encodeURIComponent(state.selected.record_id)}/handoffs`, {
@@ -378,6 +401,7 @@
         body: JSON.stringify(payload),
       });
       const data = await response.json();
+      if (selected !== state.selected) return;
       if (!response.ok) {
         handoffStatusEl.textContent = data.detail || "Failed to save handoff.";
         return;
@@ -579,7 +603,8 @@
     }
 
     async function saveProposalSeed() {
-      if (!state.selected) return;
+      const selected = state.selected;
+      if (!selected) return;
       const raw = readProposalSeedForm();
       const proposalTemplate = parseProposalTemplateOrNull(raw.proposal_template_text);
       if (!proposalTemplate) {
@@ -600,6 +625,7 @@
         }),
       });
       const data = await response.json();
+      if (selected !== state.selected) return;
       if (!response.ok) {
         proposalSeedStatusEl.textContent = data.detail || "Failed to save proposal seed.";
         return;
@@ -779,14 +805,20 @@
       });
     });
 
-    document.getElementById("loadDiagnostics").addEventListener("click", loadDiagnostics);
-    document.getElementById("scanOrphans").addEventListener("click", scanOrphans);
-    deleteOrphansEl.addEventListener("click", deleteOrphans);
-    document.getElementById("saveHandoff").addEventListener("click", saveHandoff);
+    handle("loadDiagnostics", loadDiagnostics, diagnosticsJsonEl);
+    handle("scanOrphans", scanOrphans, orphanSummaryEl);
+    deleteOrphansEl.addEventListener("click", async () => {
+      const scan = document.getElementById("scanOrphans");
+      scan.disabled = true;
+      try { await deleteOrphans(); }
+      catch { orphanSummaryEl.textContent = "Deletion could not be confirmed. Scan again to check storage."; }
+      finally { scan.disabled = false; }
+    });
+    handle("saveHandoff", saveHandoff, handoffStatusEl);
     document.getElementById("copyHandoffPrompt").addEventListener("click", copyHandoffPrompt);
     document.getElementById("copyHandoffCommand").addEventListener("click", copyHandoffCommand);
     document.getElementById("newHandoffDraft").addEventListener("click", resetHandoffToDraft);
-    document.getElementById("saveProposalSeed").addEventListener("click", saveProposalSeed);
+    handle("saveProposalSeed", saveProposalSeed, proposalSeedStatusEl);
     document.getElementById("copyProposalSeedCommand").addEventListener("click", copyProposalSeedCommand);
     document.getElementById("newProposalSeedDraft").addEventListener("click", resetProposalSeedToDraft);
     document.getElementById("textPanels").addEventListener("click", async (event) => {

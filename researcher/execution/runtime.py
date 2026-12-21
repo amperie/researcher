@@ -85,11 +85,11 @@ class Scheduler:
         config=self.hosts.get(host,{})
         stage=j['stage']
         path=self.folder/j['id']
-        path.mkdir(exist_ok=True)
         ok=busy=False
         message='interrupted'
         result={}
         try:
+            path.mkdir(exist_ok=True)
             command=self.adapter.command(j,info)
             if j['request'].get('campaign_id'):
                 command['env']={**command.get('env',{}),'RESEARCHER_CAMPAIGN_ID':j['request']['campaign_id']}

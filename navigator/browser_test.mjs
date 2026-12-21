@@ -52,5 +52,11 @@ try {
  await evaluate("$('backToRun').click()")
  assert.ok(await evaluate("document.activeElement===$('browse')&&!document.body.classList.contains('browsing')"))
  assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"))
+ await evaluate("$('tools').click()")
+ await until("$('system').open")
+ await evaluate("window.originalFetch=window.fetch;window.fetch=async()=>new Response('{}',{status:503});$('scanOrphans').click()")
+ await until("$('orphanSummary').textContent.includes('failed')")
+ assert.ok(await evaluate("$('deleteOrphans').disabled"))
+ await evaluate("window.fetch=window.originalFetch;$('system').close()")
  console.log('Explorer smoke passed')
 }finally{if(socket)socket.close();proc.kill()}

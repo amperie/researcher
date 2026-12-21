@@ -10,7 +10,7 @@
 <div class="workspace"><aside class="library">
 <div class="filters">
 <button id="backToRun">← Back to details</button>
-<div class="line"><h2>Runs</h2><span class="count" id="count"></span></div>
+<div class="line"><h2>Runs</h2><span class="count" id="count" aria-live="polite"></span></div>
 <div id="runModes" role="group" aria-label="Browse runs"><button id="treeMode" aria-pressed="true">Campaign tree</button><button id="allMode" aria-pressed="false">All Runs</button></div>
 <label class="search"><span class="sr">Find runs</span><input type="search" id="filter" placeholder="Search runs, profiles or IDs"></label>
 <div class="pair">
@@ -34,7 +34,7 @@
 <div id="toolbar" hidden><label id="loopLabel">Loop <select id="loops"></select></label>
 <button id="askButton">Ask about this run</button><button id="recordButton">Inspect record</button></div>
 <section id="ask" hidden><form><label for="question">Ask about saved evidence</label><div class="line"><input id="question" maxlength="600" required placeholder="What changed between loops?"><button>Ask</button></div></form><div id="answer" role="status"></div></section>
-<details id="pipeline" hidden open><summary>Researcher pipeline</summary><small id="provenance"></small><div id="routeMap" role="group" aria-label="Pipeline stages"></div><div id="decisions"></div></details>
+<details id="pipeline" hidden open><summary>Researcher pipeline</summary><small id="provenance"></small><div id="mapNav" hidden><button id="mapLeft" aria-controls="routeMap">← Earlier stages</button><button id="mapRight" aria-controls="routeMap">Later stages →</button></div><div id="routeMap" role="group" aria-label="Pipeline stages"></div><div id="decisions"></div></details>
 <section class="journey" hidden>
 <div class="path"><div class="line"><h2 id="phaseTitle">Execution</h2><span class="count" id="stepCount"></span></div><div id="flow" aria-label="Experiment stages"></div></div>
 <section id="focus"><div id="stepHeader"></div>
@@ -129,7 +129,7 @@
                   <button id="copyHandoffCommand" class="secondary">Copy CLI Command</button>
                   <button id="newHandoffDraft" class="secondary">New From Run</button>
                 </div>
-                <div id="handoffStatus" class="muted">No handoff saved yet.</div>
+                <div role="status" id="handoffStatus" class="muted">No handoff saved yet.</div>
               </div>
               <div class="panel">
                 <h3>Saved Handoffs</h3>
@@ -180,7 +180,7 @@
                   <button id="copyProposalSeedCommand" class="secondary">Copy CLI Command</button>
                   <button id="newProposalSeedDraft" class="secondary">New From Run</button>
                 </div>
-                <div id="proposalSeedStatus" class="muted">No proposal seed saved yet.</div>
+                <div role="status" id="proposalSeedStatus" class="muted">No proposal seed saved yet.</div>
               </div>
               <div class="panel">
                 <h3>Saved Proposal Seeds</h3>
@@ -255,7 +255,7 @@
       </div>
 </section>
 </main></div>
-<dialog id="system" class="records"><div class="line"><h2>System & storage</h2><button data-close>Close</button></div><div id="devices"></div><div>          <button id="loadDiagnostics" class="secondary">Show Diagnostics</button>
+<dialog aria-labelledby="systemTitle" id="system" class="records"><div class="line"><h2 id="systemTitle">System & storage</h2><button data-close>Close</button></div><div id="devices"></div><div>          <button id="loadDiagnostics" class="secondary">Show Diagnostics</button>
         </div>
         <div class="panel stack">
           <div>
@@ -264,7 +264,7 @@
           </div>
           <button id="scanOrphans">Scan Orphans</button>
           <button id="deleteOrphans" class="danger" disabled>Delete Orphans</button>
-          <div id="orphanSummary" class="muted">No scan has been run.</div>
+          <div role="status" id="orphanSummary" class="muted">No scan has been run.</div>
           <pre id="orphanJson"></pre>
         </div>
         <div id="diagnosticsPanel" class="panel" style="display:none">
@@ -272,5 +272,5 @@
           <pre id="diagnosticsJson"></pre>
         </div>
 </dialog>
-<dialog id="preview"><div class="line"><h2 id="fileTitle">Artifact</h2><button data-close>Close</button></div><div id="fileBody"></div></dialog>
+<dialog aria-labelledby="fileTitle" id="preview"><div class="line"><h2 id="fileTitle">Artifact</h2><button data-close>Close</button></div><div id="fileBody"></div></dialog>
 <script src="/static/records.js"></script><script src="/static/workspace.js"></script></body></html>

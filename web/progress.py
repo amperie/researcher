@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 from pathlib import Path
 from researcher.journal import CampaignJournal
 import re
+from subprocess import TimeoutExpired
 from fastapi import APIRouter,HTTPException
 from researcher.execution.queue import QueueReader
 from researcher.execution.sdk import home, public
@@ -36,6 +37,11 @@ def history(root):
         try:
             item=read(file)
             s=item['state']
+            if (not isinstance(s, dict) or not isinstance(item.get("writes"), list)
+                    or not all(isinstance(k, str) for k in item["writes"])
+                    or not isinstance(item.get("stage"), str) or not isinstance(item.get("date"), str)
+                    or not isinstance(s.get("trial_context") or {}, dict)):
+                continue
             profile=file.parents[1].name
             name=s.get('root_research_direction') or s.get('research_direction') or profile
             key='history-'+identity(profile,s.get('root_run_family_id') or s.get('campaign_id') or name)
@@ -61,6 +67,7 @@ def stage_outcome(item):
 
 def timeline(key,items):
     loops=[]
+    last=None
     for file,profile,name,item in items:
         s=item['state']
         loop=s.get('research_direction') or name
@@ -73,6 +80,8 @@ def timeline(key,items):
         status,summary=stage_outcome(item)
         loops[-1]['steps'].append(step(label(item['stage']),item['stage'],status,
             summary,item['date'],'Stage snapshot',s,output=outcome))
+    if not loops:
+        raise HTTPException(404, "No saved snapshots")
     return dict(id=key,title=name,profile=profile,loops=loops)
 
 
@@ -154,7 +163,7 @@ def devices():
         if plugin and "explorer.devices" in plugin.methods:
             try:
                 items.extend(safe(plugin.call("explorer.devices")))
-            except (RuntimeError, ValueError, OSError):
+            except (RuntimeError, ValueError, OSError, TimeoutExpired):
                 continue
     return items
 
@@ -287,7 +296,9 @@ def extension(key, method, **params):
                         data={**view,"title":data["title"],"profile":data["profile"]}
                     data["id"]=key
                 return data
-            except (ValueError,RuntimeError):
+            except TimeoutExpired as exc:
+                raise HTTPException(504, "Evidence provider timed out") from exc
+            except (ValueError,RuntimeError,OSError):
                 break
     raise HTTPException(404,"Unavailable evidence")
 

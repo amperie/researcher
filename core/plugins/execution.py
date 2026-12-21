@@ -160,4 +160,4 @@ def _run_sync_job(job_spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def _write_json(path: Path, value: Any) -> None:
-    FileStore.write(path, json.dumps(value, indent=2, default=str), encoding="utf-8")
+    FileStore.snapshot(path, value)

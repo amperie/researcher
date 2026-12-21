@@ -16,7 +16,7 @@ def test_prior_trial_and_hypothesis_reach_both_reviewers(monkeypatch):
     ]:
         llm = Mock()
         llm.invoke.return_value = SimpleNamespace(content=response)
-        monkeypatch.setattr(module, "get_llm", lambda *args: llm)
+        monkeypatch.setattr(module, "get_llm", lambda *args, llm=llm: llm)
         monkeypatch.setattr(module, "get_prompt", lambda *args: "review")
         monkeypatch.setattr(module, "persist_memory_records_for_state", Mock())
         state.update(node(state, profile))

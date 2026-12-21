@@ -125,12 +125,12 @@ def store_results_node(state: ResearchState, profile: dict) -> dict:
             mongo_document_id = ExperimentStore(profile).save(doc, replace=bool(profile.get("scientific_research")))
             if mongo_document_id:
                 result["mongo_document_id"] = mongo_document_id
+            stored_ids.append(experiment_id)
             log.info("store_results_node | MongoDB insert - %s", experiment_id)
         except Exception as exc:
             log.warning("store_results_node | MongoDB failed: %s", exc)
             errors.append(f"store_results: MongoDB failed for {proposal_name}: {exc}")
 
-        stored_ids.append(experiment_id)
 
     if local:
         return {"stored_result_ids": stored_ids, "errors": errors, "experiment_results": normalized_results}

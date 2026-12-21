@@ -432,7 +432,7 @@ def _read_json(path: Path) -> Any:
 
 
 def _write_json(path: Path, value: Any) -> None:
-    FileStore.write(path, json.dumps(value, indent=2, default=str), encoding="utf-8")
+    FileStore.snapshot(path, value)
 
 
 def main() -> None:

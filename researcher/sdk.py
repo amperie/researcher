@@ -62,12 +62,21 @@ def run(campaign, db, *, limit=None):
     spec = FileStore.load(path)
     if not isinstance(spec, dict) or not isinstance(spec.get("initial", {}), dict):
         raise ValueError("Invalid campaign state")
-    providers = {k: Plugin(path.parent / v) for k, v in spec["providers"].items()}
-    steps = spec["steps"]
+    if limit is not None and (type(limit) is not int or limit < 0):
+        raise ValueError("Invalid step limit")
+    manifests = spec.get("providers")
+    if not isinstance(manifests, dict) or not manifests or not all(isinstance(v, str) and v for v in manifests.values()):
+        raise ValueError("Invalid providers")
+    providers = {k: Plugin(path.parent / v) for k, v in manifests.items()}
+    steps = spec.get("steps")
     if spec.get("api") != "researcher/1" or not isinstance(steps, list) or not steps:
         raise ValueError("Invalid campaign")
     hosts=FileStore.load(path.parent/spec['hosts']) if 'hosts' in spec else {}
     for step in steps:
+        if (not isinstance(step, dict) or not isinstance(step.get("provider"), str)
+                or step["provider"] not in providers or not isinstance(step.get("method"), str)
+                or ("reduce" in step and not isinstance(step["reduce"], str))):
+            raise ValueError("Invalid campaign step")
         if 'reduce' in step and (not hosts or step['reduce'] not in providers[step['provider']].methods):
             raise ValueError('Missing hosts or reducer')
         if step["method"] not in providers[step["provider"]].methods:

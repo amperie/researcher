@@ -139,9 +139,9 @@ def _rank_with_llm(candidates: list[dict], state: ResearchState, profile: dict, 
             if len(set(ids)) != len(ids) or any(key not in by_id for key in ids):
                 raise ValueError("Unknown or duplicate candidate ID")
             return [by_id[key] for key in ids[:max_selected]]
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             if attempt:
-                raise ValueError("Invalid ranking after retry")
+                raise ValueError("Invalid ranking after retry") from exc
             messages.append(HumanMessage(content=(
                 'Invalid ranking. Reply only with a JSON array like [{"candidate_id":"step_1"}]. '
                 f'Use unique IDs from {list(by_id)} or [] if none qualify.')))

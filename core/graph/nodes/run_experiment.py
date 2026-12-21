@@ -54,7 +54,6 @@ def run_experiment_node(state: ResearchState, profile: dict) -> dict:
     # Build lookups
     proposal_by_name = {p.get("name", ""): p for p in proposals}
     impl_by_name = {i.get("proposal_name", ""): i for i in implementations}
-    dataset_by_proposal = {d.get("proposal_name", ""): d for d in datasets}
 
     results: list[dict] = []
     errors = list(state.get("errors") or [])

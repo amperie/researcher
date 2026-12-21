@@ -117,7 +117,7 @@ def generate(llm, context, name, config, progress):
             _check(parts[key], key, signatures, header)
             continue
         log.info("Generating method %d/%d: %s", index, len(specs), key)
-        def method(error):
+        def method(error, index=index, key=key):
             helpers = ""
             if index == len(specs):
                 helpers = "Validated helper return expressions: " + str({

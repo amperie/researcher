@@ -17,7 +17,7 @@ const get=async(url,opt={})=>{
 }
 let sources={},warnings={},rows=[],active,run,loop=0,index=0,view='evidence',serial=0,loading=0
 let target=new URLSearchParams(location.hash.slice(1)), follow=true,cap=80,revision=0
-const current=()=>run?.loops[loop]?.steps||[]
+const current=()=>run?.loops?.[loop]?.steps||[]
 const selected=()=>current()[index]
 const route=()=>{if(active)history.replaceState(null,'','#'+new URLSearchParams({run:active.id,loop,step:index,view}))}
 function filters(){
@@ -196,7 +196,9 @@ function list(){
  box.dataset.filtered=filtered
  const byDate=(a,b)=>(Date.parse(b.last)||0)-(Date.parse(a.last)||0)
  const flat=()=>hits.sort(byDate).slice(0,cap).map(runCard).join('')+(hits.length>cap?'<button id="more">Show more runs</button>':'')
+ const focused=box.contains(document.activeElement)?document.activeElement.dataset.id:null
  box.innerHTML=hits.length?(nav.all?flat():treeHTML(hits,filtered)):'<p>No matches. Try fewer filters.</p><button id="reset">Reset filters</button>'
+ if(focused)box.querySelector('[data-id='+CSS.escape(focused)+']')?.focus({preventScroll:true})
  box.scrollTop=offset
  return hits
 }
@@ -207,6 +209,7 @@ function merge(){
  $('alerts').innerHTML=Object.values(warnings).flat().map(w=>'<div class="warn">'+esc(w)+'</div>').join('')
  $('sync').textContent=loading?'Loading sources…':'Updated '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
  const wanted=target.get('run'),match=rows.find(r=>r.id===wanted)
+ if($('profiles').value&&!active){const first=list()[0];if(first)openRun(first,false);return}
  if(!active&&(match||!wanted&&rows.length||!loading&&rows.length)){
    if(wanted&&!match)$('alerts').innerHTML+='<div class="warn">The linked run was not found.</div>'
    openRun(match||rows[0],false,!!match)
@@ -271,25 +274,27 @@ async function openRun(r,focus=true,deep=false){
  $('main').scrollTop=0;$('flow').replaceChildren();$('detail').replaceChildren()
  if(focus){document.body.classList.remove('browsing');$('heading').focus()}
  list()
+ try{
  if(r.record){
    $('inspector').hidden=false;$('subtitle').textContent='';$('runView').style.display='none';$('emptyState').style.display='';$('emptyState').textContent='Loading record…'
    const bundle=r.record.read_only?await get('/api/runs/'+[r.profile,r.record.record_id].map(encodeURIComponent).join('/')):await showInspector()
-   if(n!==serial||!bundle)return
+   if(n!==serial)return
+   if(!bundle)throw Error('Record unavailable')
    $('inspector').hidden=true
    run=fromRecord(r,bundle)
    index=deep?Math.min(Math.max(0,parseInt(target.get('step'))||0),current().length-1):0
    if(deep&&['changes','files','state'].includes(target.get('view')))view=target.get('view')
    render();return
  }
- try{
    const data=await get((r.kind==='Archive'?'/runs/':'/workspace/runs/')+encodeURIComponent(r.id))
    if(n!==serial)return
    run=data
-   loop=deep?Math.max(0,Math.min(parseInt(target.get('loop'))||0,run.loops.length-1)):run.loops.length-1
+   if(!Array.isArray(run.loops))throw Error('Missing loops')
+   loop=deep?Math.max(0,Math.min(parseInt(target.get('loop'))||0,run.loops.length-1)):Math.max(0,run.loops.length-1)
    if(deep&&['changes','files','state'].includes(target.get('view')))view=target.get('view')
    index=deep?Math.min(Math.max(0,parseInt(target.get('step'))||0),current().length-1):latest()
    render()
- }catch(e){if(n===serial){$('subtitle').textContent='Could not load this run. Use Refresh to retry.';console.error(e)}}
+ }catch(e){if(n===serial){run=null;$('inspector').hidden=true;$('subtitle').textContent='Could not load this run. Use Refresh to retry.'}}
 }
 function latest(){
  let i=current().findIndex(s=>s.status==='running'||s.status==='failed'||s.status==='queued')
@@ -334,7 +339,7 @@ function render(){
  const executed=steps.filter(s=>!['pending','running','queued','cancelling','failed','blocked','partial','cancelled'].includes(s.status)).length
  const all=steps.filter(s=>s.metrics&&Object.keys(s.metrics).length)
  const tests=all.reduce((n,s)=>n+Object.keys(s.metrics).length,0)
- const pieces=j?[['Verified stages',executed+' / '+steps.length],['Current stage',steps[latest()]?.title],['Evaluations',tests],['Worker',j.host||'Unassigned']]:[[run.loops.length>1?'Events in loop':'Saved events',steps.length],['Loops',run.loops.length],[tests?'Evaluations':'Evidence groups',tests||steps.reduce((n,s)=>n+artifacts(s).length,0)],['Latest event',cut(steps[latest()]?.title||'—',32)]]
+ const pieces=j?[['Verified stages',executed+' / '+steps.length],['Current stage',steps[latest()]?.title],['Metric values',tests],['Worker',j.host||'Unassigned']]:[[run.loops.length>1?'Events in loop':'Saved events',steps.length],['Loops',run.loops.length],[tests?'Metric values':'Evidence groups',tests||steps.reduce((n,s)=>n+artifacts(s).length,0)],['Latest event',cut(steps[latest()]?.title||'—',32)]]
  $('overview').innerHTML='<div class="stats">'+pieces.map(([k,v])=>'<div><small>'+k+'</small><strong>'+esc(v)+'</strong></div>').join('')+'</div>'+trends()
  $('toolbar').hidden=false;$('loopLabel').hidden=run.loops.length<2
  $('loops').replaceChildren(...run.loops.map((l,i)=>new Option((i+1)+' · '+cut(l.title,65),i)))
@@ -465,8 +470,20 @@ function drawEdges(edges){
 function centerStage(){
  const map=$('routeMap'),b=map.querySelector('[aria-current=true]')
  if(b)map.scrollLeft=b.offsetLeft+(b.offsetWidth-map.clientWidth)/2
+ mapControls()
 }
 $('pipeline').ontoggle=()=>{if($('pipeline').open&&!$('pipeline').hidden&&selected())drawPipeline()}
+function mapControls(){
+ const map=$('routeMap'),end=map.scrollWidth-map.clientWidth
+ $('mapNav').hidden=end<2
+ $('mapLeft').disabled=map.scrollLeft<=1
+ $('mapRight').disabled=map.scrollLeft>=end-1
+}
+$('routeMap').onscroll=mapControls
+new ResizeObserver(mapControls).observe($('routeMap'))
+for(const [id,dir] of [['mapLeft',-1],['mapRight',1]]){
+ $(id).onclick=()=>{const map=$('routeMap');map.scrollLeft+=dir*map.clientWidth*.8}
+}
 for(const id of ['routeMap','decisions','flow'])$(id).onclick=e=>{
  const b=e.target.closest('button[data-step]')
  if(!b)return
@@ -476,7 +493,13 @@ for(const id of ['routeMap','decisions','flow'])$(id).onclick=e=>{
 }
 function stepView(){
  const s=selected()
- if(!s)return
+ if(!s){
+   index=0
+   route()
+   $('pipeline').hidden=q('.journey').hidden=true
+   $('subtitle').insertAdjacentHTML('beforeend',note('No events saved for this loop yet. Refresh to check again.'))
+   return
+ }
  route();drawTrend()
  if(active.trials?.length){
    for(const b of $('list').querySelectorAll('.run[data-id]')){
@@ -678,7 +701,7 @@ async function preview(f){
 
 function reset(){
  for(const el of q('.filters').querySelectorAll('input,select')){if(el.type==='checkbox')el.checked=false;else el.value=''}
- cap=80;list()
+ cap=80;list();if(!active&&rows.length)openRun(rows[0],false)
 }
 $('clear').onclick=reset
 q('.filters').oninput=e=>{
@@ -696,7 +719,7 @@ q('.filters').oninput=e=>{
        for(const id of ['subtitle','overview','detail','flow','answer'])$(id).replaceChildren()
      }
    }
- }else list()
+ }else{const hits=list();if(!active&&hits.length)openRun(hits[0],false)}
 }
 $('list').onclick=e=>{
  const b=e.target.closest('button')
@@ -718,7 +741,13 @@ $('recordButton').onclick=()=>{
    if(r)openRun(sources.record.find(x=>x.record===r))
  }
 }
-$('refresh').onclick=()=>{target=new URLSearchParams(location.hash.slice(1));if(active&&!active.record)openRun(active,false,true);load(true)}
+$('refresh').onclick=()=>{
+ if(active){
+   target=new URLSearchParams({run:active.id,loop,step:index,view})
+   openRun(active,false,true)
+ }
+ load(true)
+}
 $('browse').onclick=()=>{
  document.body.classList.add('browsing')
  $('filter').focus()

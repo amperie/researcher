@@ -17,7 +17,7 @@ from core.handoffs import (
 from core.memory import MemoryService, build_memory_record
 from core.utils.logger import get_logger
 from core.utils.profile_loader import load_profile
-from main import _add_plugin_to_path, build_initial_state, run_pipeline_graph
+from main import build_initial_state, run_pipeline_graph
 
 log = get_logger(__name__)
 
@@ -56,6 +56,12 @@ def materialize_variants(base_proposal: dict[str, Any], cfg: dict[str, Any]) -> 
         title = str(item.get("title") or proposal.get("name") or f"variant_{index:02d}").strip()
         planning_notes = "\n\n".join(part for part in (default_notes, str(item.get("planning_notes") or "").strip()) if part).strip()
         key = str(item.get("key") or _slug(title) or f"variant_{index:02d}").strip()
+        if not key or any(v["key"] == key for v in rendered):
+            if "key" in item:
+                raise ValueError(f"Variant {index} needs a unique nonempty key")
+            key = f"{key}_{index:02d}"
+            while any(v["key"] == key for v in rendered):
+                key += "_"
         rendered.append({
             "key": key,
             "title": title,
@@ -74,7 +80,6 @@ def run_campaign(config_path: str | Path, *, dry_run: bool = False) -> dict[str,
         raise ValueError("Campaign config must include profile")
 
     profile = load_profile(profile_name)
-    _add_plugin_to_path(profile)
 
     source_run_record, base_seed = _resolve_campaign_base(profile, cfg)
     base_direction = str(
@@ -125,87 +130,7 @@ def run_campaign(config_path: str | Path, *, dry_run: bool = False) -> dict[str,
 
     start_node_default = str(cfg.get("start_node") or "").strip() or "plan_implementation"
     campaign_runs: list[dict[str, Any]] = []
-    _persist_campaign_record(
-        profile,
-        campaign_id=campaign_id,
-        campaign_title=campaign_title,
-        root_run_family_id=root_run_family_id,
-        root_research_direction=root_research_direction,
-        source_experiment_record_id=source_experiment_record_id,
-        status="running",
-        variants=campaign_summary["variants"],
-        runs=campaign_runs,
-    )
-
-    for index, variant in enumerate(variants, 1):
-        run_direction = str(variant.get("research_direction") or base_direction)
-        proposal_seed_record = save_proposal_seed(
-            profile,
-            source_run_record,
-            {
-                "title": f"{campaign_title} :: {variant['title']}",
-                "research_direction": run_direction,
-                "proposal_template": dict(variant["proposal_template"]),
-                "planning_notes": str(variant.get("planning_notes") or ""),
-                "snippets": [],
-                "campaign_id": campaign_id,
-                "campaign_title": campaign_title,
-                "campaign_variant_id": variant["key"],
-                "campaign_variant_title": variant["title"],
-                "campaign_variant_index": index,
-                "campaign_size": len(variants),
-            },
-        )
-
-        seed = {
-            "research_direction": run_direction,
-            "proposals": [dict(variant["proposal_template"])],
-            "proposal_seed_planning_notes": str(variant.get("planning_notes") or ""),
-            "source_proposal_seed_record_id": str(proposal_seed_record.get("record_id") or ""),
-            "source_proposal_seed_title": str(proposal_seed_record.get("title") or ""),
-            "source_experiment_record_id": source_experiment_record_id,
-            "root_run_family_id": root_run_family_id,
-            "root_research_direction": root_research_direction,
-            "campaign_id": campaign_id,
-            "campaign_title": campaign_title,
-            "campaign_variant_id": variant["key"],
-            "campaign_variant_title": variant["title"],
-            "campaign_variant_index": index,
-            "campaign_size": len(variants),
-        }
-        start_node = str(variant.get("start_node") or start_node_default or "").strip() or "plan_implementation"
-        initial_state = build_initial_state(
-            profile_name,
-            run_direction,
-            seed,
-            continue_loop=False,
-        )
-        log.info(
-            "campaign | running variant %d/%d key=%r proposal=%r start_node=%r",
-            index,
-            len(variants),
-            variant["key"],
-            variant["proposal_template"].get("name"),
-            start_node,
-        )
-        final_state = run_pipeline_graph(
-            profile_name,
-            profile,
-            initial_state=initial_state,
-            start_node=start_node,
-            print_results=True,
-        )
-        run_summary = {
-            "variant_id": variant["key"],
-            "variant_title": variant["title"],
-            "proposal_seed_record_id": str(proposal_seed_record.get("record_id") or ""),
-            "stored_result_ids": list(final_state.get("stored_result_ids") or []),
-            "best_proposal": str((final_state.get("evaluation_summary") or {}).get("best_proposal") or ""),
-            "best_metric_name": str((final_state.get("evaluation_summary") or {}).get("best_metric_name") or ""),
-            "best_metric_value": (final_state.get("evaluation_summary") or {}).get("best_metric_value"),
-            "errors": list(final_state.get("errors") or []),
-        }
-        campaign_runs.append(run_summary)
+    def checkpoint(status):
         _persist_campaign_record(
             profile,
             campaign_id=campaign_id,
@@ -213,22 +138,90 @@ def run_campaign(config_path: str | Path, *, dry_run: bool = False) -> dict[str,
             root_run_family_id=root_run_family_id,
             root_research_direction=root_research_direction,
             source_experiment_record_id=source_experiment_record_id,
-            status="running",
+            status=status,
             variants=campaign_summary["variants"],
             runs=campaign_runs,
         )
 
-    _persist_campaign_record(
-        profile,
-        campaign_id=campaign_id,
-        campaign_title=campaign_title,
-        root_run_family_id=root_run_family_id,
-        root_research_direction=root_research_direction,
-        source_experiment_record_id=source_experiment_record_id,
-        status="completed",
-        variants=campaign_summary["variants"],
-        runs=campaign_runs,
-    )
+    checkpoint("running")
+    try:
+        for index, variant in enumerate(variants, 1):
+            run_direction = str(variant.get("research_direction") or base_direction)
+            proposal_seed_record = save_proposal_seed(
+                profile,
+                source_run_record,
+                {
+                    "title": f"{campaign_title} :: {variant['title']}",
+                    "research_direction": run_direction,
+                    "proposal_template": dict(variant["proposal_template"]),
+                    "planning_notes": str(variant.get("planning_notes") or ""),
+                    "snippets": [],
+                    "campaign_id": campaign_id,
+                    "campaign_title": campaign_title,
+                    "campaign_variant_id": variant["key"],
+                    "campaign_variant_title": variant["title"],
+                    "campaign_variant_index": index,
+                    "campaign_size": len(variants),
+                },
+            )
+
+            seed = {
+                "research_direction": run_direction,
+                "proposals": [dict(variant["proposal_template"])],
+                "proposal_seed_planning_notes": str(variant.get("planning_notes") or ""),
+                "source_proposal_seed_record_id": str(proposal_seed_record.get("record_id") or ""),
+                "source_proposal_seed_title": str(proposal_seed_record.get("title") or ""),
+                "source_experiment_record_id": source_experiment_record_id,
+                "root_run_family_id": root_run_family_id,
+                "root_research_direction": root_research_direction,
+                "campaign_id": campaign_id,
+                "campaign_title": campaign_title,
+                "campaign_variant_id": variant["key"],
+                "campaign_variant_title": variant["title"],
+                "campaign_variant_index": index,
+                "campaign_size": len(variants),
+            }
+            start_node = str(variant.get("start_node") or start_node_default or "").strip() or "plan_implementation"
+            initial_state = build_initial_state(
+                profile_name,
+                run_direction,
+                seed,
+                continue_loop=False,
+            )
+            log.info(
+                "campaign | running variant %d/%d key=%r proposal=%r start_node=%r",
+                index,
+                len(variants),
+                variant["key"],
+                variant["proposal_template"].get("name"),
+                start_node,
+            )
+            final_state = run_pipeline_graph(
+                profile_name,
+                profile,
+                initial_state=initial_state,
+                start_node=start_node,
+                print_results=True,
+            )
+            run_summary = {
+                "variant_id": variant["key"],
+                "variant_title": variant["title"],
+                "proposal_seed_record_id": str(proposal_seed_record.get("record_id") or ""),
+                "stored_result_ids": list(final_state.get("stored_result_ids") or []),
+                "best_proposal": str((final_state.get("evaluation_summary") or {}).get("best_proposal") or ""),
+                "best_metric_name": str((final_state.get("evaluation_summary") or {}).get("best_metric_name") or ""),
+                "best_metric_value": (final_state.get("evaluation_summary") or {}).get("best_metric_value"),
+                "errors": list(final_state.get("errors") or []),
+            }
+            campaign_runs.append(run_summary)
+            checkpoint("running")
+    except Exception:
+        try:
+            checkpoint("failed")
+        except Exception:
+            log.exception("Could not record campaign failure")
+        raise
+    checkpoint("completed")
     return {**campaign_summary, "runs": campaign_runs}
 
 

@@ -143,7 +143,10 @@ class Researcher:
         spec=request.model_dump()
         if not spec['campaign_id']:spec.pop('campaign_id')
         stages=self.adapter.plan(spec)
-        if not stages or len(set(stages))!=len(stages):raise ValueError('Invalid stage plan')
+        if (not isinstance(stages, (list, tuple)) or not stages
+                or not all(isinstance(stage, str) and stage.strip() and not any(c in stage for c in "/\\:\0") for stage in stages)
+                or len(set(stages)) != len(stages)):
+            raise ValueError("Invalid stage plan")
         record=self._queue.submit(spec,stages)
         return Job(record['id'],self)
 

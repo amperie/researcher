@@ -68,6 +68,11 @@ def run(campaign, db, *, limit=None):
         if step["method"] not in providers[step["provider"]].methods:
             raise ValueError("Unavailable campaign method")
     key = hashlib.sha256(encode([spec, *([hosts] if hosts else []), {k: [str(p.root), p.spec] for k,p in providers.items()}]).encode()).hexdigest()
+    from .storage import runtime_path
+    target = runtime_path(db)
+    if target.resolve() != Path(db).resolve() and Path(db).is_file():
+        raise RuntimeError("Existing journal pending migration. Finish migration before resuming.")
+    db = target
     Path(db).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(db, timeout=5, isolation_level=None)
     try:

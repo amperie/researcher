@@ -3,6 +3,7 @@ import hashlib
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from researcher.storage import runtime_path
 import json
 
 from .evidence import attach_jobs, local_code, lookup
@@ -58,7 +59,7 @@ def collect(root=ROOT, mongo=True):
                 index.setdefault((profile,key,data[key]),{})[(family,loop)]=f["loops"][loop]
         steps.append(dict(state={k:v for k,v in data.items() if k in FIELDS or k in ("research_direction","research_mode","trial_context","status","director_history")},date=str(date or ""),stage=label(stage),title=title,summary=summary,groups=groups,source=source))
 
-    for path in sorted((root/"dev/state").glob("*/after_*.json")):
+    for path in sorted((runtime_path(root/"dev/state")).glob("*/after_*.json")):
         try:
             data=json.loads(path.read_text("utf-8-sig"))
             stage=path.stem[6:]

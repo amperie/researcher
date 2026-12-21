@@ -1,6 +1,7 @@
 """Resolve supporting evidence only when a saved run has a unique match."""
 import json
 from pathlib import Path
+from researcher.storage import runtime_path
 
 def lookup(index, profile, data):
     for key in ("experiment_id","proposal_name","research_direction"):
@@ -12,14 +13,14 @@ def local_code(root, data):
     path=data.get("script_path")
     if not isinstance(path,str) or not path: return None
     target=(root/path).resolve()
-    if target.suffix.lower()==".py" and target.is_relative_to((root/"dev/experiments").resolve()) and target.is_file():
+    if target.suffix.lower()==".py" and target.is_relative_to((runtime_path(root/"dev/experiments")).resolve()) and target.is_file():
         return target.read_text(encoding="utf-8-sig",errors="replace")
 
 def attach_jobs(root,index,alerts):
-    for path in (root/"dev/experiments").glob("*/jobs/**/payload.json"):
+    for path in (runtime_path(root/"dev/experiments")).glob("*/jobs/**/payload.json"):
         try:
             payload=json.loads(path.read_text("utf-8-sig"))
-            profile=path.relative_to(root/"dev/experiments").parts[0]
+            profile=path.relative_to(runtime_path(root/"dev/experiments")).parts[0]
             loop=lookup(index,profile,payload)
             if loop is None: continue
             status_path=path.with_name("status.json")

@@ -10,6 +10,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check repository boundary
+        env:
+          PRIVATE_IDENTIFIER_HASHES: ${{ vars.PRIVATE_IDENTIFIER_HASHES }}
+          APPROVED_BINARY_HASHES: ${{ vars.APPROVED_BINARY_HASHES }}
+        run: python -I -S tools/check_boundary.py
       - run: python -S -m unittest discover -s tests -p test_sdk.py
       - run: python -S -m researcher examples/mae.json --db dev/journals/example.db
       - run: python -m pip install -e ".[graph,test]"

@@ -12,6 +12,7 @@ except ModuleNotFoundError as exc:
     Researcher=None
     def home():return Path.home()/'.researcher-execution'
 from core.graph.history import safe
+from researcher.storage import runtime_path
 from navigator.archive import identity,label,ROOT
 
 router=APIRouter(prefix='/workspace')
@@ -36,7 +37,7 @@ def step(title,stage,status,summary,date='',source='',state=None,groups=None,**k
 
 def history(root):
     families={}
-    for file in sorted((root/'dev/state').glob('*/history/*.json')):
+    for file in sorted(runtime_path(root/'dev/state').glob('*/history/*.json')):
         try:
             item=read(file)
             s=item['state']
@@ -236,7 +237,7 @@ def journal_profile(path):
 
 def journals():
     import os
-    root = Path(os.environ.get("RESEARCHER_JOURNALS","dev/journals")).resolve()
+    root = runtime_path(os.environ.get("RESEARCHER_JOURNALS","dev/journals")).resolve()
     return {p.stem:p for p in root.glob("*.db") if p.is_file() and not p.is_symlink() and p.resolve().parent == root}
 
 

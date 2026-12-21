@@ -86,6 +86,8 @@ def _walk(obj: object) -> object:
 
 def _normalise_dev_root(data: dict) -> None:
     dev_root = str(data.get("dev_root") or "dev").strip() or "dev"
+    from researcher.storage import runtime_path
+    dev_root = str(runtime_path(dev_root))
     data["dev_root"] = dev_root
     if data.get("artifact_store_root") in (None, "", "dev/artifacts"):
         data["artifact_store_root"] = str(Path(dev_root) / "artifacts")

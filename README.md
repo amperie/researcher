@@ -1,6 +1,14 @@
 # Researcher
 
-Researcher keeps a question, the experiments that test it, and the decisions that follow in one place. A **campaign** groups related work. A **trial** records one attempt. The **Experiment explorer** lets you follow either.
+Researcher turns a question into a series of experiments. It keeps the evidence, results, and reasoning behind each decision together in a **campaign**. Each **trial** tests one approach.
+
+1. **Research.** Search papers, consult prior results, and score the evidence for relevance.
+2. **Ideation.** Generate competing hypotheses, challenge their assumptions, and design a test that can distinguish them.
+3. **Experimentation.** Plan the test, generate and validate code when needed, run trials, and compare the results with a baseline.
+
+The **scientific director** reviews the evidence and recommends what to do next. It can send a parameter change back to testing, close an unpromising branch, or request fresh research. The framework checks each decision against the campaign’s limits and stopping rules.
+
+**Profiles** let you adapt the workflow to your field. Choose the steps, prompts, and models for each role. OpenAI and Anthropic models are built in. Custom providers can bring other models, data sources, and experiment tools into the workflow.
 
 ## Follow a campaign
 
@@ -16,10 +24,8 @@ Trial 12 compares both predictions on 120 unseen samples. The line’s mean abso
 
 ![Trial 12 showing the measured errors for both models](docs/screenshots/trial.png)
 
-## Choose a workflow
+## Try a different workflow
 
-- **Explore an idea.** Brainstorm alternatives, challenge assumptions, and turn a promising idea into a proposal.
-- **Run a comparison.** A profile supplies the methods and measures for a particular field. A model researcher might test whether activation patterns predict unreliable answers. A trading researcher might compare an entry rule with and without a market filter across successive time periods.
-- **Decide what to try next.** In campaigns with a scientific director, select a decision to read its reasoning. The director can request more research, revise an implementation, repeat validation, or close a branch. A proposed next step still needs a recorded result.
+Start with a brainstorm if the question is still open, or bring an existing plan straight to implementation. A model researcher might test whether activation patterns predict unreliable answers. A trading researcher might compare an entry rule with and without a market filter across successive time periods.
 
 [Campaign examples](examples/) · [Developer guide](docs/getting-started.md) · [Provider interface](docs/providers.md)

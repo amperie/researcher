@@ -508,10 +508,12 @@ function stepView(){
 function friendly(title){return String(title||'')}
 function meta(s,k){return s.presentation?.columns?.[k]||{}}
 function condition(k){return current().map(s=>meta(s,k).label||Object.values(s.presentation?.columns||{}).find(c=>c.series===k)?.label).find(Boolean)||String(k)}
-function series(s,k){return meta(s,k).series||k}
+function series(s,k){
+ return meta(s,k).series||(s.total&&!s.presentation?k.replace(/^(\w+)\.\d+-/,'$1.'):k)
+}
 function format(s,v){return s.total?percent(v,s.total):s.presentation?.format==='ratio'?percent(v,1):String(v)+(s.presentation?.unit||'')}
 function trends(){
- const trials=current().map((s,i)=>({...s,i})).filter(s=>Object.keys(s.metrics||{}).length&&s.presentation?.trend!==false)
+ const trials=current().map((s,i)=>({...s,i})).filter(s=>Object.keys(s.metrics||{}).length&&(s.presentation?.trend??!['reference','collect-smoke'].includes(s.stage)))
  if(trials.length<2)return ''
  const keys=Object.keys(trials[0].metrics).map(k=>series(trials[0],k))
  const points=trials.map(s=>Object.fromEntries(Object.entries(s.metrics).map(([k,v])=>[series(s,k),v])))
@@ -523,7 +525,7 @@ function trends(){
 function drawTrend(){
  if(!$('series'))return
  const key=$('series').value
- const items=current().map((s,i)=>({...s,i})).filter(s=>Object.keys(s.metrics||{}).length&&s.presentation?.trend!==false)
+ const items=current().map((s,i)=>({...s,i})).filter(s=>Object.keys(s.metrics||{}).length&&(s.presentation?.trend??!['reference','collect-smoke'].includes(s.stage)))
  $('points').innerHTML=items.map(s=>{
   const match=Object.keys(s.metrics).find(k=>series(s,k)===key)
   const score=esc(format(s,s.metrics[match]))
@@ -659,11 +661,14 @@ async function preview(f){
  const box=$('fileBody')
  box.innerHTML=note(f.description)+'<div id="payload">Loading…</div>'
  try{
-   const value=f.handle?await get('/workspace/runs/'+[active.id,'artifacts',f.handle].map(encodeURIComponent).join('/')):f.value
+   const prediction=!f.handle&&f.file&&f.size&&f.value===undefined
+   const path=f.handle?['artifacts',f.handle]:prediction?['predictions',f.phase||'main',f.size,f.file]:null
+   const value=path?await get('/workspace/runs/'+[active.id,...path].map(encodeURIComponent).join('/')):f.value
+   const isPrediction=prediction||f.kind==='predictions'
    if(version!==previewSerial)return
-   $('payload').innerHTML='<button id="saveFile">Download JSON</button>'+(f.kind==='predictions'?'<label><input type="checkbox" id="errorsOnly"> Incorrect only</label><div id="answers"></div>':values(value))
+   $('payload').innerHTML='<button id="saveFile">Download JSON</button>'+(isPrediction?'<label><input type="checkbox" id="errorsOnly"> Incorrect only</label><div id="answers"></div>':values(value))
    $('saveFile').onclick=()=>download(value,f.file||'artifact.json')
-   if(f.kind==='predictions'){
+   if(isPrediction){
      const draw=()=>{$('answers').innerHTML=value.filter(x=>!$('errorsOnly').checked||!x.correct).map(x=>'<article class="question"><b>'+esc(x.id)+' · '+(x.correct?'Correct':'Incorrect')+'</b><p>'+esc(x.question??'Question not recorded')+'</p>Expected <b>'+esc(x.expected??'Not recorded')+'</b> · Generated <code>'+esc(x.generated??x.text??'Not recorded')+'</code></article>').join('')||note('No incorrect answers.')}
      $('errorsOnly').onchange=draw;draw()
    }

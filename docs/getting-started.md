@@ -23,6 +23,10 @@ result = run("/path/to/project/campaign.json", "evidence.db")
 
 Non-Python clients can start the CLI and read the JSON result on stdout. See [the wire contract](providers.md) for writing a provider in any language or attaching existing code.
 
+## Share an existing explorer backend
+
+If the backend is already running on this computer at port 8090, serve the new interface with `python -m uvicorn web.frontend:app --host 0.0.0.0 --port 8091` on a trusted network. The interface serves its own static files and forwards all data requests to 8090, including changes to records. It has no separate data store or fallback. Keep 8090 running. Use `127.0.0.1` for local-only access.
+
 ## Optional graph, explorer and tests
 
 ```sh

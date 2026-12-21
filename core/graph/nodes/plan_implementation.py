@@ -11,6 +11,7 @@ Writes:
 from __future__ import annotations
 
 import json
+import keyword
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -70,7 +71,7 @@ def plan_implementation_node(state: ResearchState, profile: dict) -> dict:
         if len({p["class_name"] for p in plans}) != len(plans):
             raise ValueError("Duplicate class names")
         for plan in plans:
-            if not plan["class_name"].isidentifier():
+            if not plan["class_name"].isidentifier() or keyword.iskeyword(plan["class_name"]):
                 raise ValueError("Expected a valid class name")
             if len(json.dumps(plan, ensure_ascii=False)) > rules.get("max_plan_chars", 12000):
                 raise ValueError("Plan too long. Summarize steps and reference existing parameters")

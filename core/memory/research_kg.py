@@ -206,10 +206,15 @@ def canonicalize_concept(
     if not llm_result:
         return result
 
+    try:
+        confidence = float(llm_result.get("confidence", 0.75 if llm_result.get("action") == "new" else 0))
+    except (ValueError, TypeError):
+        return result
+    if not 0 <= confidence <= 1:
+        return result
     if llm_result.get("action") == "match":
         match_id = str(llm_result.get("match_id") or "")
         if match_id and any(candidate.canonical_id == match_id for candidate in candidates):
-            confidence = float(llm_result.get("confidence") or 0.0)
             min_conf = float(kg_cfg.get("canonicalization", {}).get("min_llm_confidence", 0.84))
             if confidence >= min_conf:
                 matched = next(candidate for candidate in candidates if candidate.canonical_id == match_id)
@@ -231,7 +236,7 @@ def canonicalize_concept(
             result["aliases"] = sorted(set(aliases + [proposed_name]))
             result["rationale"] = str(llm_result.get("rationale") or "LLM proposed a new canonical concept.")
             result["strategy"] = "llm_new"
-            result["confidence"] = float(llm_result.get("confidence") or 0.75)
+            result["confidence"] = confidence
     return result
 
 
@@ -894,6 +899,9 @@ def _metric_bands_from_profile(profile: dict[str, Any]) -> list[dict[str, Any]]:
     bands: list[dict[str, Any]] = []
     if primary_metric and primary_metric in thresholds:
         base = float(thresholds[primary_metric])
+        if _metric_direction(primary_metric, kg_cfg) == "lower_is_better":
+            return [dict(metric_name=primary_metric, operator="<=", threshold=base,
+                         display_name=f"{primary_metric} <= {base}", band_key=f"{primary_metric}_lte_{base}")]
         for threshold in sorted({base, max(base, 0.9), max(base, 0.95)}):
             bands.append({
                 "metric_name": primary_metric,
@@ -953,9 +961,19 @@ def _primary_threshold(profile: dict[str, Any], metadata: dict[str, Any]) -> flo
 
 
 def _supports_hypothesis(metadata: dict[str, Any], metrics: dict[str, Any], profile: dict[str, Any]) -> bool:
-    if "hypothesis_supported" in metadata:
+    if isinstance(metadata.get("hypothesis_supported"), bool):
         return bool(metadata.get("hypothesis_supported"))
-    return _primary_metric_value(profile, metrics, metadata) >= _primary_threshold(profile, metadata)
+    name = _primary_metric_name(profile, metrics, metadata)
+    try:
+        value = float(metrics.get(name, metadata.get(name)))
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(value):
+        return False
+    threshold = _primary_threshold(profile, metadata)
+    if _metric_direction(name, profile.get("knowledge_graph") or {}) == "lower_is_better":
+        return value <= threshold
+    return value >= threshold
 
 
 def _hypothesis_status(metadata: dict[str, Any], metrics: dict[str, Any], profile: dict[str, Any]) -> str:

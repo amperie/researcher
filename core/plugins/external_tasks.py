@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from core.utils.stdio import worker_env
+from core.utils.stdio import command_parts, worker_env
 import subprocess
 import threading
 import time
@@ -70,7 +70,7 @@ def call_external_task(
     for key, value in (env_overrides or {}).items():
         env[str(key)] = str(value)
 
-    cmd = str(python).split() + ["-u", "-m", "core.plugins.task_runner", task_path]
+    cmd = command_parts(python) + ["-u", "-m", "core.plugins.task_runner", task_path]
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
@@ -125,6 +125,7 @@ def call_external_task(
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         proc.kill()
+        proc.wait()
         t_out.join(timeout=2)
         t_err.join(timeout=2)
         raise RuntimeError(

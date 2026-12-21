@@ -61,7 +61,7 @@ class LoggedChatModel:
             schema = STEP_SCHEMAS.get(self.step_name)
             if schema is not None:
                 from langchain_core.messages import HumanMessage
-                messages = input
+                messages = [input] if isinstance(input, str) else input
                 for attempt in range(2):
                     response = self._invoke_once(messages, *args, **kwargs)
                     try:

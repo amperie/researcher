@@ -10,6 +10,8 @@ def retrieve(host,relative,target,patterns):
     target.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         for pattern in patterns:
+            if Path(pattern).anchor or ".." in Path(pattern).parts:
+                raise ValueError("Result patterns must be relative to the run directory")
             dest=Path(temp)/Path(pattern).parent
             dest.mkdir(parents=True,exist_ok=True)
             src=f"{host['ssh']}:{host['cwd']}/{relative}/{pattern}"

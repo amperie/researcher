@@ -20,7 +20,7 @@ import argparse
 import importlib
 import json
 import os
-from core.utils.stdio import worker_env
+from core.utils.stdio import command_parts, worker_env
 import subprocess
 import sys
 import traceback
@@ -266,7 +266,7 @@ def _ray_execute_task(spec: dict[str, Any], payload: dict[str, Any], actor_name:
 
 def _worker_command(spec: dict[str, Any], job_dir: Path) -> list[str]:
     python = spec.get("python") or sys.executable
-    parts = str(python).split()
+    parts = command_parts(python)
     # When using `uv run` and the spec carries a plugin cwd, pin the project so the
     # correct venv is used regardless of the subprocess cwd (which is _ROOT).
     if len(parts) >= 2 and parts[0] == "uv" and parts[1] == "run" and spec.get("cwd"):

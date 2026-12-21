@@ -110,6 +110,8 @@ def api_get_brainstorm_session(profile_name: str, session_id: str) -> dict:
         return get_brainstorm_session(profile_name, session_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -148,6 +150,6 @@ def api_delete_orphans(
     payload: dict | None = Body(default=None),
     profile: str | None = Query(default=None),
 ) -> dict:
-    if not bool((payload or {}).get("confirm")):
+    if (payload or {}).get("confirm") is not True:
         raise HTTPException(status_code=400, detail="Deletion requires confirm=true in the request body.")
     return delete_orphans(profile_name=profile)

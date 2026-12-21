@@ -28,7 +28,9 @@ def ordered_decision(state):
     plan = trial.get("trials")
     if not plan:
         return None
-    index = trial["index"]
+    index = trial.get("index")
+    if type(index) is not int or not 0 <= index < len(plan):
+        return stop("Invalid ordered trial index")
     results = state.get("experiment_results") or []
     if trial.get("failure"):
         if results or not trial.get("id") or not 0 <= index < len(plan) or trial.get("name") != plan[index].get("name"):
@@ -167,7 +169,7 @@ def validate_decision(profile, state, decision):
     if action == "stop":
         return stop(reason)
     direction = decision.get("direction")
-    if action not in ENTRY or not isinstance(direction, str) or not direction.strip():
+    if not isinstance(action, str) or action not in ENTRY or not isinstance(direction, str) or not direction.strip():
         return stop("Invalid action or direction")
     trial = state.get("trial_context") or {}
     if trial.get("failure") and action not in ("code", "validate"):
@@ -178,7 +180,7 @@ def validate_decision(profile, state, decision):
         return stop("No reviewed idea to redesign")
     if action in ("research", "ideate", "redesign"):
         previous = [state.get("research_direction", ""), state.get("root_research_direction", "")]
-        previous.extend(item["direction"] for item in state.get("director_history", []))
+        previous.extend(item.get("direction") or "" for item in state.get("director_history", []))
         if direction.strip().casefold() in {text.strip().casefold() for text in previous}:
             return stop("Repeated direction")
     if action in ("code", "tune", "validate"):
@@ -205,11 +207,11 @@ def validate_decision(profile, state, decision):
             target = {**trial["parameters"], **changes}
             if action == "tune" and prior.get("parameters") == target:
                 return stop("Already tested these parameters")
-            if action == "validate" and prior["action"] == "validate" and prior.get("parameters") == target:
+            if action == "validate" and prior.get("action") == "validate" and prior.get("parameters") == target:
                 return stop("Repeated validation")
-        if prior["action"] != action:
+        if prior.get("action") != action:
             continue
-        if action not in ("tune", "validate") and prior["direction"].casefold() == direction.strip().casefold():
+        if action not in ("tune", "validate") and (prior.get("direction") or "").casefold() == direction.strip().casefold():
             return stop("Repeated direction")
     return dict(action=action, direction=direction.strip(), reason=reason, changes=changes)
 
@@ -222,7 +224,7 @@ def followup(state, decision):
         **decision, "sha256": trial.get("sha256"), "parent_id": trial.get("id"),
         "trial_index": trial.get("index"), "trial_name": trial.get("name"),
         "input_digest": trial.get("input_digest"), "parameters": trial.get("parameters", {}),
-        "metrics": [r["metrics"] for r in state.get("experiment_results", [])],
+        "metrics": [r.get("metrics") or {} for r in state.get("experiment_results", [])],
     }
     seed = {"director_history": [*state.get("director_history", []), record]}
     if action == "diagnose":

@@ -293,7 +293,6 @@ def _delete_empty_dir(path: Path, *, dev_root: Path, summary: CleanupSummary) ->
 
 def _is_within(path: Path, root: Path) -> bool:
     try:
-        path.resolve().relative_to(root)
-        return True
+        return bool(path.resolve().relative_to(root.resolve()).parts)
     except ValueError:
         return False

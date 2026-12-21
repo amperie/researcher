@@ -84,8 +84,13 @@ def run():
                     subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'],check=False)
                 else:
                     os.killpg(p.pid,signal.SIGTERM)
-                    try:p.wait(8)
-                    except subprocess.TimeoutExpired:os.killpg(p.pid,signal.SIGKILL)
+                try:
+                    p.wait(8)
+                except subprocess.TimeoutExpired:
+                    if os.name=='nt':
+                        p.kill()
+                    else:
+                        os.killpg(p.pid,signal.SIGKILL)
                 p.wait()
                 return 125
             time.sleep(.3)

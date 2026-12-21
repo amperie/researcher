@@ -11,6 +11,11 @@ from typing import Any
 from core.utils.temp_paths import temporary_directory
 
 
+def _test_result(result):
+    output = (result.stdout or "") + (result.stderr or "")
+    return {"output": output if result.returncode == 0 else f"FAILED (exit {result.returncode})\n{output}"}
+
+
 def run_tests(payload: dict[str, Any]) -> dict[str, Any]:
     timeout = int(payload.get("timeout") or 0)
     staged_files = dict(payload.get("staged_files") or {})
@@ -22,7 +27,9 @@ def run_tests(payload: dict[str, Any]) -> dict[str, Any]:
         with temporary_directory(prefix="rf_validate_", category="validation") as tmpdir:
             root = Path(tmpdir)
             for rel_path, source in staged_files.items():
-                path = root / str(rel_path)
+                path = (root / str(rel_path)).resolve()
+                if not path.is_relative_to(root.resolve()):
+                    raise ValueError("Staged files must stay inside the validation directory")
                 path.parent.mkdir(parents=True, exist_ok=True)
                 FileStore.write(path, str(source), encoding="utf-8")
 
@@ -54,7 +61,7 @@ def run_tests(payload: dict[str, Any]) -> dict[str, Any]:
                     env=worker_env(env),
                     check=False,
                 )
-                return {"output": (result.stdout or "") + (result.stderr or "")}
+                return _test_result(result)
             except subprocess.TimeoutExpired:
                 return {"output": f"TIMEOUT: tests exceeded {timeout}s"}
             except Exception as exc:
@@ -64,13 +71,13 @@ def run_tests(payload: dict[str, Any]) -> dict[str, Any]:
         result = subprocess.run(
             cmd,
             capture_output=True,
-            env=worker_env(),
+            env=worker_env(task_env),
             text=True, encoding="utf-8", errors="replace",
             timeout=timeout if timeout > 0 else None,
             cwd=base_cwd,
             check=False,
         )
-        return {"output": (result.stdout or "") + (result.stderr or "")}
+        return _test_result(result)
     except subprocess.TimeoutExpired:
         return {"output": f"TIMEOUT: tests exceeded {timeout}s"}
     except Exception as exc:

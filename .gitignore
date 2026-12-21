@@ -11,3 +11,6 @@ mlruns/
 dist/
 build/
 .pytest_cache/
+
+.coverage
+.coverage.*

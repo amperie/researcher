@@ -62,13 +62,15 @@ class OrphanCleanupService:
         memory_record_ids, referenced_artifact_ids = _memory_master_sets(self.document_store)
         chroma_ids = _list_vector_ids(self.vector_store, domain=self.profile_name)
         neo4j_ids = _list_graph_record_ids(self.graph_store, domain=self.profile_name)
-        artifact_docs = _artifact_metadata_records(self.artifact_metadata_store)
+        artifact_docs = self.artifact_metadata_store.find({}, limit=0)
+        protected_keys = {doc.get("storage_key") for doc in artifact_docs
+                          if doc.get("profile_name") != self.profile_name or doc.get("artifact_id") in referenced_artifact_ids}
         storage_keys = _list_artifact_storage_keys(self.artifact_backend)
 
         artifact_docs_by_id = {
             str(doc.get("artifact_id") or ""): doc
             for doc in artifact_docs
-            if str(doc.get("artifact_id") or "")
+            if doc.get("profile_name") == self.profile_name and doc.get("artifact_id")
         }
         artifact_keys_by_id = {
             artifact_id: str(doc.get("storage_key") or "")
@@ -84,14 +86,17 @@ class OrphanCleanupService:
             {
                 key
                 for artifact_id, key in artifact_keys_by_id.items()
-                if artifact_id in orphan_artifact_ids and key
+                if artifact_id in orphan_artifact_ids and key and key not in protected_keys
             }
         )
+        from core.artifacts.store import _slug
+        tracked_keys = {doc.get("storage_key") for doc in artifact_docs}
+        prefix = "/".join(filter(None, [getattr(self.artifact_backend, "prefix", "").strip("/"), _slug(self.profile_name)])) + "/"
         untracked_storage_keys = sorted(
             {
                 key
                 for key in storage_keys
-                if key not in set(artifact_keys_by_id.values())
+                if key not in tracked_keys and key.startswith(prefix)
             }
         )
 
@@ -229,7 +234,7 @@ def _aggregate_results(results: list[dict[str, Any]], *, mode: str) -> dict[str,
 def _memory_master_sets(document_store: MemoryDocumentStore) -> tuple[set[str], set[str]]:
     record_ids: set[str] = set()
     artifact_ids: set[str] = set()
-    for doc in _iter_document_records(document_store):
+    for doc in document_store.find({}, limit=0):
         record_id = str(doc.get("record_id") or "")
         if record_id:
             record_ids.add(record_id)
@@ -240,19 +245,6 @@ def _memory_master_sets(document_store: MemoryDocumentStore) -> tuple[set[str], 
             if artifact_id:
                 artifact_ids.add(artifact_id)
     return record_ids, artifact_ids
-
-
-def _iter_document_records(document_store: MemoryDocumentStore) -> list[dict[str, Any]]:
-    collection = getattr(document_store, "collection", None)
-    if collection is not None:
-        docs = list(collection.find({}, {"record_id": 1, "blob_refs": 1}))
-        for doc in docs:
-            doc.pop("_id", None)
-        return docs
-    find = getattr(document_store, "find", None)
-    if callable(find):
-        return list(find({}, limit=1_000_000))
-    return []
 
 
 def _list_vector_ids(vector_store: MemoryVectorStore, *, domain: str | None = None) -> set[str]:
@@ -275,19 +267,6 @@ def _list_graph_record_ids(graph_store: MemoryGraphStore, *, domain: str | None 
             values = list_record_ids()
         return {str(item) for item in values if item}
     return set()
-
-
-def _artifact_metadata_records(metadata_store: ArtifactMetadataStore) -> list[dict[str, Any]]:
-    collection = getattr(metadata_store, "collection", None)
-    if collection is not None:
-        docs = list(collection.find({}, {"artifact_id": 1, "storage_key": 1, "storage_backend": 1, "storage_bucket": 1, "file_name": 1, "uri": 1}))
-        for doc in docs:
-            doc.pop("_id", None)
-        return docs
-    find = getattr(metadata_store, "find", None)
-    if callable(find):
-        return list(find({}, limit=1_000_000))
-    return []
 
 
 def _list_artifact_storage_keys(artifact_backend: ArtifactBackend) -> set[str]:

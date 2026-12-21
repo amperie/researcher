@@ -12,7 +12,7 @@ from __future__ import annotations
 from researcher.storage import FileStore
 import ast
 import json
-from core.utils.stdio import worker_env
+from core.utils.stdio import command_parts, worker_env
 import subprocess
 from pathlib import Path
 
@@ -314,7 +314,7 @@ def _run_tests(
     test_name: str | None = None,
 ) -> str:
     """Run tests and return combined stdout+stderr output."""
-    cmd = test_runner.split() + [test_file, "-v", "--tb=short"]
+    cmd = command_parts(test_runner) + [test_file, "-v", "--tb=short"]
     log.debug("validate_node | Running: %s", cmd)
     if runtime_spec:
         try:
@@ -323,7 +323,7 @@ def _run_tests(
                     "task_path": "core.plugins.framework_tasks.run_tests",
                     "payload": {
                         "cmd": cmd,
-                        "cmd_prefix": test_runner.split(),
+                        "cmd_prefix": command_parts(test_runner),
                         "cmd_suffix": ["-v", "--tb=short"],
                         "test_path": test_name or Path(test_file).name,
                         "staged_files": {
@@ -364,7 +364,7 @@ def _run_tests(
         )
         output = result.stdout + result.stderr
         log.debug("validate_node | Test exit code: %d", result.returncode)
-        return output
+        return output if result.returncode == 0 else f"FAILED (exit {result.returncode})\n{output}"
     except subprocess.TimeoutExpired:
         return f"TIMEOUT: tests exceeded {timeout}s"
     except Exception as exc:

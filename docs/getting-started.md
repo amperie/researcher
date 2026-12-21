@@ -23,9 +23,11 @@ result = run("/path/to/project/campaign.json", "evidence.db")
 
 Non-Python clients can start the CLI and read the JSON result on stdout. See [the wire contract](providers.md) for writing a provider in any language or attaching existing code.
 
-## Share an existing explorer backend
+## Standalone explorer
 
-If the backend is already running on this computer at port 8090, serve the new interface with `python -m uvicorn web.frontend:app --host 0.0.0.0 --port 8091` on a trusted network. The interface serves its own static files and forwards all data requests to 8090, including changes to records. It has no separate data store or fallback. Keep 8090 running. Use `127.0.0.1` for local-only access.
+The explorer serves the UI and API in the same process. It queries the configured stores directly. Use `RESEARCHER_PROVIDER` for graph profiles, `RESEARCHER_PROFILES` for additional profile directories and `RESEARCHER_PRIMARY_EXPLORER` for one evidence provider that owns existing unprefixed study and execution IDs. Additional providers use namespaced IDs. Set `RESEARCHER_JOURNALS` to the campaign journal directory or an empty string to omit local journals. Optional `RESEARCHER_UNASSIGNED_SOURCE` selects one profile’s document collection for read-only historical pipeline records with an empty domain.
+
+On a Windows machine with a provisioned user-scoped DPAPI configuration at `~/.config/researcher/explorer/connections.dpapi`, use `pwsh -File tools/start_explorer.ps1`. The encrypted payload is a UTF-8 JSON object of environment settings. The launcher defaults to loopback port 8091. Only use `-BindAddress 0.0.0.0` on a trusted network. See [runtime storage](storage.md) for shared evidence paths.
 
 ## Optional graph, explorer and tests
 
@@ -36,7 +38,7 @@ uv run --no-sync python -m pytest tests navigator
 uv run --no-sync python -m web
 ```
 
-Open http://127.0.0.1:8090 to compare trials, inspect state changes and download evidence. The explorer reads local SQLite journals from `dev/journals` or `RESEARCHER_JOURNALS`. For a browser smoke test, create the example journal above and run `node navigator/browser_test.mjs` with Node 22 and Edge or CHROME_BIN set to your browser executable.
+Open http://127.0.0.1:8091 to compare trials, inspect state changes and download evidence. The explorer reads local SQLite journals from `dev/journals` or `RESEARCHER_JOURNALS`. For a browser smoke test, create the example journal above and run `node navigator/browser_test.mjs` with Node 22 and Edge or CHROME_BIN set to your browser executable.
 
 The optional graph CLI is `python main.py --help`. It supports iterative proposals, code generation, validation, execution, memory, director decisions and recovery. Set RESEARCHER_PROFILES to directories of trusted YAML profiles or RESEARCHER_PROVIDER to a manifest that supplies catalog and profile. Run `python main.py --list-profiles` and `python main.py --profile NAME --list-nodes` before starting a graph. Service-backed stages need the credentials and infrastructure specified by their profile.
 

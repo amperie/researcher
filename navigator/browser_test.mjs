@@ -5,7 +5,7 @@ import {mkdtemp,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-const url=process.argv[2]||'http://127.0.0.1:8090';
+const url=process.argv[2]||'http://127.0.0.1:8091';
 const dir=await mkdtemp(join(tmpdir(),'research-nav-'));
 const proc=spawn(process.env.CHROME_BIN||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
  ['--headless','--disable-gpu','--no-first-run','--remote-debugging-port=0','--user-data-dir='+dir,url],{windowsHide:true,stdio:'ignore'});

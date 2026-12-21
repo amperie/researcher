@@ -175,7 +175,7 @@ def history_row(key,title,profile,status,last,items):
 
 def provider_row(source,item):
     """Resolve links in the provider's own namespace, including trial deep links."""
-    prefix=source+"~"
+    prefix=source+"~" if source else ""
     key=prefix+item["id"]
     if item.get("events"):
         items=[(None,item["profile"],item["title"],e) for e in item["events"]]
@@ -230,7 +230,7 @@ def get_job(key):
 
 @router.get('/runs/{key}')
 def detail(key:str):
-    if key.startswith('job-'):
+    if key.startswith('job-') and sdk() is not None:
         job=get_job(key)
         result=execution(job.status(),job.events())
         return safe(result)
@@ -250,15 +250,15 @@ def detail(key:str):
                     state=state,output=state,metrics=view.get("metrics",{}),presentation=view.get("presentation",{}),
                     total=view.get("total"),files=view.get("files",[])))
         return safe(dict(id=key,title=key[8:],profile=journal_profile(path),loops=[dict(title=key[8:],steps=steps)]))
-    if "~" in key:
-        return extension(key,"explorer.detail")
-    raise HTTPException(404,'Run unavailable')
+    return extension(key,"explorer.detail")
 
 
 
 def extensions():
     import os
     from researcher import Plugin
+    if manifest:=os.getenv("RESEARCHER_PRIMARY_EXPLORER"):
+        yield "", Plugin(manifest)
     for i, path in enumerate(filter(None,os.getenv("RESEARCHER_EXPLORERS","").split(os.pathsep))):
         try:
             plugin=Plugin(path)
@@ -301,12 +301,13 @@ def journal_profile(path):
 
 def journals():
     import os
+    if os.getenv("RESEARCHER_JOURNALS")=="":return {}
     root = runtime_path(os.environ.get("RESEARCHER_JOURNALS","dev/journals")).resolve()
     return {p.stem:p for p in root.glob("*.db") if p.is_file() and not p.is_symlink() and p.resolve().parent == root}
 
 
 def extension(key, method, **params):
-    source, _, name = key.partition("~")
+    source, _, name = key.rpartition("~")
     for prefix, plugin in extensions():
         if plugin and prefix == source and re.fullmatch(r"[\w.-]+",name):
             try:

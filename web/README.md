@@ -1,6 +1,6 @@
 # Researcher explorer
 
-Run `python -m web` from the repository root and open http://127.0.0.1:8090.
+For a Windows deployment with encrypted connection settings, run `pwsh -File tools/start_explorer.ps1`. For a local example, run `python -m web` from the repository root and open http://127.0.0.1:8091.
 The legacy `navigator.app:app` entry point serves the same UI.
 
 Select a pipeline stage to inspect its outcome, changes, state and artifacts.

@@ -94,7 +94,7 @@ def collect(root=ROOT, mongo=True):
         except (OSError,ValueError,AttributeError):
             alerts.append(f"Could not read the {label(path.stem[6:])} checkpoint for {path.parent.name}.")
     if mongo:
-        from core.utils.profile_loader import list_profiles, load_profile
+        from core.utils.profile_loader import list_profiles, load_profile_cached as load_profile
         profiles = list_profiles()
     if mongo and profiles:
         from configs.config import get_config

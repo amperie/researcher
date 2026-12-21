@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,7 @@ from core.maintenance import delete_profile_orphans, scan_profiles
 from core.memory import MemoryService
 from core.memory.backends import get_memory_document_store
 from core.memory.backends import get_memory_graph_store, get_memory_vector_store
-from core.utils.profile_loader import list_profiles, load_profile
+from core.utils.profile_loader import list_profiles, load_profile_cached as load_profile
 from core.brainstorm import (
     BrainstormEngine,
     create_brainstorm_state,
@@ -73,7 +74,7 @@ def list_run_summaries(*, profile_name: str | None = None, limit: int = 100) -> 
         seen_ids: set[str] = set()
         seen_run_keys: set[tuple[str, str]] = set()
         try:
-            records = ctx.memory_service.find_records({"object_type": "experiment_result"}, limit=limit)
+            records = ctx.memory_service.find_records({"domain": ctx.name, "object_type": "experiment_result"}, limit=limit)
         except Exception:
             continue
         for record in records:
@@ -116,13 +117,40 @@ def list_run_summaries(*, profile_name: str | None = None, limit: int = 100) -> 
             runs.append(record)
         for raw_run in _raw_result_summaries(ctx.profile, limit=limit, seen_ids=seen_ids):
             runs.append({"profile_name": ctx.name, **raw_run})
+    if profile_name in (None, "Unassigned"):
+        runs.extend(_unassigned(limit))
     runs.sort(key=lambda item: item.get("created_at", ""), reverse=True)
     return runs[:limit]
 
 
+def _unassigned(limit, record_id=None):
+    """Read only ownerless historical runs from one explicitly configured collection."""
+    source = os.getenv("RESEARCHER_UNASSIGNED_SOURCE")
+    if not source:
+        return []
+    profile = load_profile(source)
+    store = get_memory_document_store(profile)
+    query = {"domain": "", "object_type": "pipeline_run"}
+    if record_id is not None:
+        query["record_id"] = record_id
+    try:
+        docs = store.find(query, limit=limit)
+        if record_id is not None and docs:
+            memory = MemoryService(document_store=store, vector_store=None, profile=profile)
+            related = _related_records(ProfileContext("", profile, memory), docs[0])
+            return docs[0], related
+    finally:
+        store.client.close()
+    if record_id is not None:
+        return docs
+    return [dict(profile_name="Unassigned", record_id=r["record_id"], title=r.get("title") or "Historical run",
+                 created_at=str(r.get("created_at") or ""), source="pipeline_memory", read_only=True)
+            for r in docs]
+
+
 def _pipeline_run_summaries(ctx: ProfileContext, seen_run_keys: set[tuple[str, str]], *, limit: int) -> list[dict[str, Any]]:
     try:
-        records = ctx.memory_service.find_records({"object_type": "pipeline_run"}, limit=limit)
+        records = ctx.memory_service.find_records({"domain": ctx.name, "object_type": "pipeline_run"}, limit=limit)
     except Exception:
         return []
     output: list[dict[str, Any]] = []
@@ -195,7 +223,7 @@ def diagnostics() -> dict[str, Any]:
             })
         profiles.append(item)
     return {
-        "mongo_url": getattr(cfg, "mongo_url", ""),
+        "mongo_url": "Configured" if getattr(cfg, "mongo_url", "") else "",
         "profiles": profiles,
     }
 
@@ -253,6 +281,14 @@ def create_proposal_seed(profile_name: str, record_id: str, payload: dict[str, A
 
 
 def get_run_bundle(profile_name: str, record_id: str) -> dict[str, Any]:
+    if profile_name == "Unassigned":
+        rows = _unassigned(1, record_id)
+        if not rows:
+            raise KeyError(record_id)
+        record, related = rows
+        return {"profile_name": profile_name, "run": {"record": record, "summary": {"record_id": record_id},
+                "text_panels": _run_text_panels(record, related)}, "backend": {"mongo": {"memory_record": record,
+                "artifacts": [], "related_records": related}}}
     ctx = _load_context(profile_name)
     record = ctx.memory_service.document_store.get(record_id)
     if record and record.get("domain") != ctx.name:
@@ -472,6 +508,8 @@ def _run_pipeline_graph_for_web(
 
 
 def _load_context(profile_name: str) -> ProfileContext:
+    if profile_name == "Unassigned":
+        raise KeyError("Historical records without an owner are read-only")
     profile = load_profile(profile_name)
     return ProfileContext(
         name=profile_name,
@@ -1119,7 +1157,8 @@ def _read_text_file(path_value: str, *, max_chars: int = 50000) -> str:
     if not path_str:
         return ""
     try:
-        path = Path(path_str)
+        from navigator.evidence import evidence_path
+        path = evidence_path(Path.cwd(), path_str)
         if not path.exists() or not path.is_file():
             return ""
         text = path.read_text(encoding="utf-8", errors="replace")

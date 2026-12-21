@@ -227,7 +227,7 @@ async function load(refresh=false){
  }))
 }
 function linked(){
- if(active?.record)return active.record
+ if(active?.record)return active.record.read_only?null:active.record
  const group=run?.record_ids||[]
  return sources.record?.find(r=>r.profile===active?.profile&&group.includes(r.record.record_id))?.record
 }
@@ -272,7 +272,7 @@ async function openRun(r,focus=true,deep=false){
  list()
  if(r.record){
    $('inspector').hidden=false;$('subtitle').textContent='';$('runView').style.display='none';$('emptyState').style.display='';$('emptyState').textContent='Loading record…'
-   const bundle=await showInspector()
+   const bundle=r.record.read_only?await get('/api/runs/'+[r.profile,r.record.record_id].map(encodeURIComponent).join('/')):await showInspector()
    if(n!==serial||!bundle)return
    $('inspector').hidden=true
    run=fromRecord(r,bundle)

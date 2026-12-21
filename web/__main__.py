@@ -4,7 +4,7 @@ import uvicorn
 
 
 def main() -> None:
-    uvicorn.run("web.app:app", host="127.0.0.1", port=8090, reload=False)
+    uvicorn.run("web.app:app", host="127.0.0.1", port=8091, reload=False)
 
 
 if __name__ == "__main__":

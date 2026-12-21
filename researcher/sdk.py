@@ -1,0 +1,79 @@
+import hashlib
+import json
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+
+def encode(data):
+    return json.dumps(data, sort_keys=True, allow_nan=False)
+
+
+class Plugin:
+    """Explicitly trusted local executable. No module discovery or shell."""
+    def __init__(self, manifest):
+        path = Path(manifest).resolve(strict=True)
+        self.root = path.parent
+        self.spec = json.loads(path.read_text(encoding="utf-8-sig"))
+        cmd = self.spec.get("command")
+        methods = self.spec.get("methods")
+        if self.spec.get("api") != "researcher/1":
+            raise ValueError("Unsupported provider API")
+        if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) and x for x in cmd):
+            raise ValueError("Invalid provider command")
+        if not isinstance(methods, list) or not methods or not all(isinstance(x, str) and x for x in methods):
+            raise ValueError("Missing provider methods")
+        self.command = [sys.executable if x == "{python}" else x for x in cmd]
+        self.methods = frozenset(methods)
+        self.timeout = self.spec.get("timeout", 120)
+        if not isinstance(self.timeout, int) or self.timeout <= 0:
+            raise ValueError("Invalid timeout")
+
+    def call(self, method, **params):
+        if method not in self.methods:
+            raise ValueError(f"Unknown method {method}")
+        request = dict(api="researcher/1", method=method, params=params)
+        result = subprocess.run(self.command, cwd=self.root, input=encode(request),
+                                capture_output=True, encoding="utf-8", timeout=self.timeout)
+        if result.returncode:
+            raise RuntimeError(f"{method} exited with {result.returncode}: {result.stderr[-500:]}")
+        reply = json.loads(result.stdout)
+        if not isinstance(reply, dict) or reply.get("api") != request["api"] or "error" in reply or "result" not in reply:
+            raise RuntimeError(f"{method} failed: {str(reply)[:500]}")
+        encode(reply)
+        return reply["result"]
+
+
+def run(campaign, db, *, limit=None):
+    """Execute or resume a trusted campaign. Each step returns a JSON state patch."""
+    path = Path(campaign).resolve(strict=True)
+    spec = json.loads(path.read_text(encoding="utf-8-sig"))
+    providers = {k: Plugin(path.parent / v) for k, v in spec["providers"].items()}
+    steps = spec["steps"]
+    if spec.get("api") != "researcher/1" or not isinstance(steps, list) or not steps:
+        raise ValueError("Invalid campaign")
+    for step in steps:
+        if step["method"] not in providers[step["provider"]].methods:
+            raise ValueError("Unavailable campaign method")
+    key = hashlib.sha256(encode([spec, {k: [str(p.root), p.spec] for k,p in providers.items()}]).encode()).hexdigest()
+    con = sqlite3.connect(db, timeout=5, isolation_level=None)
+    try:
+        con.execute("CREATE TABLE IF NOT EXISTS evidence (step INTEGER PRIMARY KEY, campaign TEXT, state TEXT)")
+        while True:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT step,campaign,state FROM evidence ORDER BY step DESC LIMIT 1").fetchone()
+            if row and row[1] != key:
+                raise ValueError("Checkpoint belongs to a different campaign")
+            i, state = (row[0], json.loads(row[2])) if row else (0, spec.get("initial", {}))
+            if i == len(steps) or (limit is not None and i >= limit):
+                return state
+            step = steps[i]
+            patch = providers[step["provider"]].call(step["method"], state=state,
+                config=step.get("config", {}), step=i, campaign=key)
+            if not isinstance(patch, dict):
+                raise TypeError("Step must return an object")
+            con.execute("INSERT INTO evidence VALUES (?,?,?)", (i+1, key, encode({**state, **patch})))
+            con.commit()
+    finally:
+        con.close()

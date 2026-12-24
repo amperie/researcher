@@ -181,21 +181,33 @@ class S3ArtifactBackend:
 
     def list_keys(self) -> list[str]:
         continuation_token: str | None = None
+        seen_tokens: set[str] = set()
         keys: list[str] = []
         while True:
             kwargs: dict[str, Any] = {"Bucket": self.bucket}
             if continuation_token:
                 kwargs["ContinuationToken"] = continuation_token
             response = self.client.list_objects_v2(**kwargs)
-            for item in response.get("Contents", []) or []:
-                key = str(item.get("Key") or "")
-                if key:
-                    keys.append(key)
-            if not response.get("IsTruncated"):
+            if not isinstance(response, dict) or type(response.get("IsTruncated")) is not bool:
+                raise RuntimeError("Incomplete S3 listing: invalid pagination response")
+            contents = response.get("Contents", [])
+            if not isinstance(contents, list):
+                raise RuntimeError("Incomplete S3 listing: invalid Contents")
+            for item in contents:
+                key = item.get("Key") if isinstance(item, dict) else None
+                if not isinstance(key, str) or not key:
+                    raise RuntimeError("Incomplete S3 listing: invalid object Key")
+                keys.append(key)
+            if not response["IsTruncated"]:
                 break
-            continuation_token = str(response.get("NextContinuationToken") or "")
-            if not continuation_token:
-                break
+            continuation_token = response.get("NextContinuationToken")
+            if not isinstance(continuation_token, str) or not continuation_token.strip():
+                # A truncated page without a usable token is not a complete
+                # inventory, and must not authorize orphan deletion.
+                raise RuntimeError("Incomplete S3 listing: missing or invalid continuation token")
+            if continuation_token in seen_tokens:
+                raise RuntimeError("Incomplete S3 listing: repeated continuation token")
+            seen_tokens.add(continuation_token)
         return keys
 
     def delete(self, key: str) -> None:

@@ -523,7 +523,14 @@ function stepView(){
  if(node){const rect=node.getBoundingClientRect(),box=$('flow').getBoundingClientRect();if(rect.bottom>box.bottom||rect.top<box.top)$('flow').scrollTop+=rect.top-box.top-24}
  const trial=tree.groups.get(active.id)?.some(r=>r.kind==='Trial'&&r.loop===loop&&r.step===index)
  $('stepHeader').innerHTML='<div class="line"><span class="eyebrow">Event '+(pos+1)+' of '+rows.length+'</span><span><button id="prev" aria-label="Previous event" '+(pos?'':'disabled')+'>←</button> <button id="next" aria-label="Next event" '+(pos+1<rows.length?'':'disabled')+'>→</button></span></div><h2>'+(trial?objectIcon('Trial'):'')+esc(cut(s.title,150))+'</h2><div class="byline">'+pill(s.status||(s.groups?.Errors?.length?'failed':'recorded'))+'<span>'+esc(s.source)+'</span>'+(s.date?'<span>'+date(s.date)+'</span>':'')+'</div>'
- $('prev').onclick=()=>visit(rows[pos-1].l,rows[pos-1].i);$('next').onclick=()=>visit(rows[pos+1].l,rows[pos+1].i)
+ for(const [id,offset,other] of [['prev',-1,'next'],['next',1,'prev']]){
+   $(id).onclick=e=>{
+     visit(rows[pos+offset].l,rows[pos+offset].i)
+     // visit() rebuilds the header. Keep keyboard focus on the replacement
+     // navigation control, or the remaining enabled control at an endpoint.
+     if(!e.detail)($(id).disabled?$(other):$(id)).focus({preventScroll:true})
+   }
+ }
  $('tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===view))
  q('[data-view=files]').textContent='Artifacts ('+artifacts(s).length+')'
  detail(s)
@@ -557,7 +564,13 @@ function drawTrend(){
   return '<button data-jump="'+s.i+'" aria-current="'+(s.i===index)+'"><small>'+esc(s.title.replace('Verify ',''))+'</small><b>'+score+'</b><span class="meter"><i style="width:'+width+'"></i></span></button>'
  }).join('')
  $('series').onchange=drawTrend
- $('points').onclick=e=>{const b=e.target.closest('[data-jump]');if(b)go(+b.dataset.jump)}
+ $('points').onclick=e=>{
+   const b=e.target.closest('[data-jump]')
+   if(!b)return
+   const point=b.dataset.jump
+   go(+point)
+   if(!e.detail)$('points').querySelector('[data-jump="'+CSS.escape(point)+'"]')?.focus({preventScroll:true})
+ }
 }
 function progress(s){
  const lines=s.output?.progress_log||[]

@@ -261,3 +261,52 @@ def test_cleanup_protects_scoped_mongo_results(store, monkeypatch, tmp_path):
     assert scan["complete"]
     assert scan["counts"]["referenced_artifacts"] == 1
     assert store.verify(reference)["status"] == "verified"
+
+
+@pytest.mark.parametrize("pages", [
+    [{"Contents": [{"Key":"known"}], "IsTruncated":True}],
+    [{"Contents": [], "IsTruncated":True, "NextContinuationToken":""}],
+    [{"Contents": [], "IsTruncated":True, "NextContinuationToken":42}],
+    [{"Contents": [], "IsTruncated":True, "NextContinuationToken":"same"},
+     {"Contents": [], "IsTruncated":True, "NextContinuationToken":"same"}],
+    [{"Contents": [], "IsTruncated":True, "NextContinuationToken":"a"},
+     {"Contents": [], "IsTruncated":True, "NextContinuationToken":"b"},
+     {"Contents": [], "IsTruncated":True, "NextContinuationToken":"a"}],
+])
+def test_incomplete_s3_listing_cannot_authorize_cleanup(store, pages):
+    reference=publish(store)
+    backend=S3ArtifactBackend("fixture",client=Mock())
+    backend.client.list_objects_v2.side_effect=pages
+    cleanup=cleanup_for(store)
+    cleanup.artifact_backend=backend
+    result=cleanup.delete()
+    assert not result["complete"]
+    assert not any(result["deleted"].values())
+    assert any(error["backend"]=="artifact_storage" and "continuation token" in error["error"]
+               for error in result["errors"])
+    assert backend.client.list_objects_v2.call_count==len(pages)
+    assert store.metadata_store.get(reference["artifact_id"])
+    backend.client.delete_object.assert_not_called()
+
+
+@pytest.mark.parametrize("response", [None, {}, {"IsTruncated":"false"}, {"IsTruncated":0},
+    {"IsTruncated":False,"Contents":None}, {"IsTruncated":False,"Contents":{}},
+    {"IsTruncated":False,"Contents":[{}]}, {"IsTruncated":False,"Contents":[{"Key":42}]},
+    {"IsTruncated":False,"Contents":[{"Key":""}]}])
+def test_malformed_s3_page_is_not_complete_empty_inventory(store,response):
+    reference=publish(store)
+    backend=S3ArtifactBackend("fixture",client=Mock())
+    backend.client.list_objects_v2.return_value=response
+    cleanup=cleanup_for(store)
+    cleanup.artifact_backend=backend
+    result=cleanup.delete()
+    assert not result["complete"]
+    assert not any(result["deleted"].values())
+    assert store.metadata_store.get(reference["artifact_id"])
+    backend.client.delete_object.assert_not_called()
+
+
+def test_s3_empty_page_may_omit_contents():
+    backend=S3ArtifactBackend("fixture",client=Mock())
+    backend.client.list_objects_v2.return_value={"IsTruncated":False}
+    assert backend.list_keys()==[]

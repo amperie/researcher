@@ -1,26 +1,24 @@
-# Intermediate validation checkpoint
+# Current validation checkpoint — final local implementation
 
-The completed work is a staged, locally committed branch, not a production release.
+The staged refactor is locally implemented and tested; it is not yet a
+certified deployment release. See [Phase 9 final validation](09-final-validation.md)
+for the two final sweeps, exact compatibility matrix, rollout/rollback, code
+and test outcomes, browser audit and unresolved environment-dependent gates.
 
-| Plan phase | Status |
+| Phase | Status |
 |---|---|
-| 0 — baseline and compatibility | Local gate passed |
-| 1 — scientific correctness | Local gate passed; additional KG threshold and partial-trial corrections in phase 4 |
-| 2 — run checkpoints and concurrency | Local gate passed |
-| 3 — SDK and typed contracts | Local gate passed |
-| 4 — orchestration and execution lifecycle | Partial; runtime-control parity is the remaining gate |
-| 5 — persistent memory/outbox/projections | Not started; gate prerequisite |
-| 6 — reproducibility/observability/performance/distribution | Not started |
-| 7 — UI architecture | Deferred per owner; only functional blocked-status bug corrected |
-| 8 — AI-first extension documentation and gates | Early contract, SDK, architecture docs and clean-room authoring exercises delivered; full author kit/CI/extension coverage not complete |
-| 9 — final full-scope end-to-end/release validation | Not reached; representative local end-to-end and independent bug/UX sweeps completed at this checkpoint |
+| 0 Baseline | Local gate passed |
+| 1 Scientific correctness | Local gate passed |
+| 2 Run-scoped checkpoint and journal durability | Local gate passed |
+| 3 SDK and typed contracts | Local gate passed |
+| 4 Orchestration and execution runners | Local gate passed |
+| 5 Canonical storage and projection consistency | Local gate passed |
+| 6 Reproducibility, observability, performance and distribution | Local gate passed |
+| 7 UI architecture / componentization | Deferred by owner; no redesign |
+| 8 AI-first extension documentation and machine-checkable contracts | Local gate and independent authoring exercise passed |
+| 9 Full local E2E, UI audit, final bug sweep | 583 passed, 83.38% coverage; release gates requiring real deployments remain open |
 
-## Browser audit
-
-The existing smoke suite ran in real local Chromium against actual Uvicorn/Explorer and a disposable offline MAE campaign plus failed/blocked queue jobs. An independent expanded audit passed desktop (1440×900) and mobile (390×844), blocked-job label consistency, failure reason, filters, artifact preview, keyboard navigation, deep-link reload, mobile Escape/focus return, modal Escape and forced HTTP 503 scan control. No captured runtime exceptions or unexpected HTTP errors; no document-width overflow. The one-line blocked detail-label correction was verified in the browser. No redesign or CSS/component changes.
-
-Open deferred UI findings: previous-event keyboard navigation loses focus to body after the event changes; horizontal workflow and nested mobile timeline scrolling require improvement. This is representative browser functionality testing, not a full WCAG/screen-reader, browser/device matrix or production provider audit. Actual deployed providers, worker infrastructure, persistent stores and configured private CI boundary policy were unavailable. No real deployment or data modification occurred.
-
-## Remaining work
-
-Resume at phase 4 control parity and verify deployed plugins on sanitized/authorized infrastructure before promotion. Phase 5 requires a canonical storage/outbox/reconciliation design and failure-injection tests; phase 6 reproducibility manifests, correlated events, workload measurements, and distribution checks; phase 8 complete machine-checkable extension guides, runnable starters, CI and independent clean-room exercises (UI extensions subject to UI phase deferral). Complete phase 9 full end-to-end, final cross-provider compatibility, two full defect sweeps and UI audit after all remaining required stages. Do not characterize this intermediate test run as the final release gate.
+Authentication, configured production server bindings, live providers and
+production data are unchanged. No merge, push, deployment or migration was
+performed. Do not certify private plugin compatibility until the actual
+manifests, versions, hosts and configured stores are tested with the owner.

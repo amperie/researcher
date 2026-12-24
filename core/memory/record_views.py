@@ -111,5 +111,3 @@ def _scalar_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
         elif isinstance(value, list) and all(isinstance(item, str) for item in value[:20]):
             compact[key] = " | ".join(str(item) for item in value[:20])
     return compact
-
-

@@ -90,7 +90,7 @@ def test_busy_worker_and_lost_heartbeat(tmp_path, monkeypatch):
     proc.poll.return_value = None
     proc.pid = 123
     if os.name != "nt" and hasattr(os,"waitid") and hasattr(os,"WNOWAIT"):
-        monkeypatch.setattr(os,"waitid",Mock(return_value=object()))
+        monkeypatch.setattr(os,"waitid",Mock(side_effect=[None, object()]))
         proc.wait.return_value = 1
     else:
         proc.wait.side_effect = [subprocess.TimeoutExpired("demo", 8), 1]

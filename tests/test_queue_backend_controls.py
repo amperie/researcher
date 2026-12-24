@@ -257,3 +257,96 @@ def test_guard_kills_descendant_ignoring_term(tmp_path,monkeypatch):
             assert not live()
         finally:
             if live():os.kill(pid,signal.SIGKILL)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"),reason="Linux group ownership fixture")
+def test_guard_normal_exit_cleans_owned_descendant_and_preserves_success(tmp_path,monkeypatch):
+    import os,signal
+    monkeypatch.setenv("HOME",str(tmp_path/"home"))
+    (tmp_path/"home").mkdir()
+    adapter=Mock()
+    adapter.catalog={"sample":{}}
+    adapter.plan.return_value=["run"]
+    adapter.interval=.05
+    adapter.fresh_log=False
+    adapter.accepts.side_effect=lambda job,host,info:host=="controller"
+    started=tmp_path/"started"
+    child=tmp_path/"child.py"
+    child.write_text("import os,signal,time\nfrom pathlib import Path\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\nPath("+repr(str(started))+").write_text(str(os.getpid()))\ntime.sleep(60)\n")
+    worker=tmp_path/"worker.py"
+    worker.write_text("import subprocess,sys,time\nfrom pathlib import Path\nsubprocess.Popen([sys.executable,"+repr(str(child))+"])\nwhile not Path("+repr(str(started))+").exists():time.sleep(.02)\n")
+    adapter.command.return_value={"cwd":str(tmp_path),"argv":[sys.executable,str(worker)],"env":{},"timeout":15}
+    adapter.result.return_value={}
+    sdk=Researcher(tmp_path/"queue",adapter=adapter)
+    job=sdk.submit("sample",recovery_policy="reconcile")
+    with sdk.scheduler():
+        deadline=time.monotonic()+8
+        while not started.exists() and time.monotonic()<deadline:time.sleep(.05)
+        assert started.exists()
+        pid=int(started.read_text())
+        def stat():
+            try:return Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()
+            except (FileNotFoundError,ProcessLookupError):return None
+        initial=stat()
+        identity=initial[19] if initial else None
+        def live():
+            value=stat()
+            return value is not None and value[19]==identity and value[0]!="Z"
+        try:
+            assert job.wait(timeout=10,poll=.05)["state"]=="succeeded"
+            deadline=time.monotonic()+2
+            while live() and time.monotonic()<deadline:time.sleep(.05)
+            assert not live()
+        finally:
+            if live():
+                try:os.kill(pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"),reason="Linux nested process group fixture")
+def test_managed_provider_nested_in_queue_guard_stays_in_owned_group(tmp_path,monkeypatch):
+    import json,os,signal
+    monkeypatch.setenv("HOME",str(tmp_path/"home"))
+    (tmp_path/"home").mkdir()
+    adapter=Mock()
+    adapter.catalog={"sample":{}}
+    adapter.plan.return_value=["run"]
+    adapter.interval=.05
+    adapter.fresh_log=False
+    adapter.accepts.side_effect=lambda job,host,info:host=="controller"
+    started=tmp_path/"started"
+    provider=tmp_path/"provider.py"
+    provider.write_text("import os,signal,time\nfrom pathlib import Path\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\n"
+        "stat=Path('/proc/self/stat').read_text().rsplit(')',1)[1].split()\n"
+        "Path("+repr(str(started))+").write_text(str(os.getpid())+' '+stat[19]+' '+str(os.getpgrp()))\ntime.sleep(60)\n")
+    manifest=tmp_path/"provider.json"
+    manifest.write_text(json.dumps({"api":"researcher/1","command":["{python}",str(provider)],"methods":["run"],"timeout":30,"process_lifecycle":"managed"}))
+    worker=tmp_path/"worker.py"
+    parent_group=tmp_path/"parent-group"
+    worker.write_text("import os\nfrom pathlib import Path\nfrom researcher import Plugin\n"
+        "Path("+repr(str(parent_group))+").write_text(str(os.getpgrp())+' '+os.environ.get('RESEARCHER_MANAGED_PROCESS_GROUP',''))\n"
+        "Plugin("+repr(str(manifest))+").call('run')\n")
+    adapter.command.return_value={"cwd":str(tmp_path),"argv":[sys.executable,str(worker)],
+        "env":{"PYTHONPATH":str(Path(__file__).resolve().parents[1])},"timeout":30}
+    sdk=Researcher(tmp_path/"queue",adapter=adapter)
+    job=sdk.submit("sample",recovery_policy="reconcile")
+    with sdk.scheduler():
+        deadline=time.monotonic()+8
+        while not started.exists() and time.monotonic()<deadline:time.sleep(.05)
+        assert started.exists()
+        pid,identity,group=map(int,started.read_text().split())
+        def live():
+            try:stat=Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()
+            except (FileNotFoundError,ProcessLookupError):return False
+            return int(stat[19])==identity and stat[0]!="Z"
+        try:
+            assert parent_group.read_text()==f"{group} 1"
+            job.cancel()
+            assert job.wait(timeout=15,poll=.05)["state"]=="cancelled"
+            deadline=time.monotonic()+2
+            while live() and time.monotonic()<deadline:time.sleep(.05)
+            assert not live()
+        finally:
+            if live():
+                try:os.kill(pid,signal.SIGKILL)
+                except ProcessLookupError:pass

@@ -269,6 +269,32 @@ def _guarded_route(state):
     return state["pipeline_outcome"]["actual_action"]
 
 
+def _unresolved_resume_outcome(all_steps, entry, state):
+    """Carry partial evidence only when the failed stage will not be rerun.
+
+    Visiting a downstream persistence stage cannot repair an earlier failed
+    experiment or validation. A deliberate replay at/before the earliest
+    incomplete attempted stage can recompute the outcome normally. Known
+    forward-skipped stages do not count as failures.
+    """
+    prior = state.get("pipeline_outcome") or {}
+    if prior.get("status") != "partial" or not state.get("checkpoint_run_id"):
+        return {}
+    completed = set(state.get("resume_completed_stages") or state.get("completed_stages") or [])
+    visits = state.get("stage_visits") or {}
+    attempted = [name for name in all_steps if visits.get(name, 0) and name not in completed]
+    if not attempted and prior.get("last_stage") in all_steps:
+        # Older checkpoints may lack visit counters. Be conservative with
+        # a known partial ledger rather than advertise unverified success.
+        last = all_steps.index(prior["last_stage"])
+        attempted = [name for name in all_steps[:last + 1] if name not in completed]
+    earliest = min((all_steps.index(name) for name in attempted), default=0)
+    if all_steps.index(entry) > earliest:
+        return {"status": "partial", "last_stage": prior.get("last_stage"),
+                "reason": prior.get("reason") or "An earlier stage has incomplete evidence"}
+    return {}
+
+
 def build_graph(profile: dict, *, start_node: str | None = None, resume_state: dict | None = None):
     """Build and compile a LangGraph StateGraph from the profile's step list.
 
@@ -309,6 +335,7 @@ def build_graph(profile: dict, *, start_node: str | None = None, resume_state: d
     def begin_run(state):
         registry.validate_resume(steps[0], state)
         update = checkpoints.begin(state)
+        update["pipeline_outcome"] = _unresolved_resume_outcome(list(registry.steps), steps[0], state)
         # Recheck the actual invocation, even if the compiled graph was
         # preflighted with a different state (or begin_loop changed inputs).
         manifest = prepare_graph_manifest(profile, state)

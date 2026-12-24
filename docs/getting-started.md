@@ -49,3 +49,15 @@ Providers run as the current user and inherit the environment. Review manifests,
 Use synthetic fixtures for tests. Do not commit local configuration, research outputs, credentials or third-party plugins. Report security concerns privately to the maintainer.
 
 See [scheduled campaign steps](scheduling.md) for local and SSH jobs, GPU allocation and recovery.
+
+### Disposable browser regression check
+
+With the graph/test extras, Node 22+ and Chromium available, run
+`python tools/run_browser_smoke.py --chrome /path/to/chromium` from the
+checkout. If Chromium is a standard executable on PATH, omit `--chrome`.
+The helper builds the legacy MAE journal in a temporary directory, isolates
+runtime storage and provider configuration, launches an actual loopback
+Explorer on an ephemeral port, executes the existing browser smoke and stops
+the service. CI runs this check. It does not change normal server settings
+or invoke live providers. For a manual new-provider audit, see the
+[presentation guide](extensibility/presentation.md).

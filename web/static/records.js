@@ -52,6 +52,7 @@
       orphanSummaryEl.textContent = "Scanning backend projections and artifact storage...";
       orphanJsonEl.textContent = "";
       deleteOrphansEl.disabled = true;
+      state.orphanScan = null;
       const response = await fetch("/api/admin/orphans/scan", { method: "POST" });
       if (!response.ok) throw Error("Scan failed");
       const data = await response.json();
@@ -59,12 +60,16 @@
       state.orphanScan = data;
       orphanJsonEl.textContent = JSON.stringify(data, null, 2);
       const totals = data.totals || {};
+      if ((data.errors || []).length || (data.profiles || []).some(profile => profile.complete === false)) {
+        orphanSummaryEl.textContent = "Scan incomplete. Some authoritative evidence could not be checked; orphan counts are not conclusive. Resolve the reported errors and scan again before deleting.";
+        return;
+      }
       orphanSummaryEl.textContent = `Found ${totals.orphan_chroma_records || 0} Chroma, ${totals.orphan_neo4j_records || 0} Neo4j, ${totals.orphan_artifact_metadata_records || 0} artifact metadata, and ${totals.orphan_artifact_storage_objects || 0} artifact storage orphans across ${(data.profiles || []).length} profile(s).`;
       deleteOrphansEl.disabled = !hasOrphans(totals);
     }
 
     async function deleteOrphans() {
-      if(!confirm("Delete the storage entries from the orphan scan? This cannot be undone."))return;
+      if(!confirm("Rescan and delete currently orphaned storage entries? Stop writers before proceeding. This cannot be undone."))return;
       orphanSummaryEl.textContent = "Deleting orphaned backend state...";
       deleteOrphansEl.disabled = true;
       const response = await fetch("/api/admin/orphans/delete", {

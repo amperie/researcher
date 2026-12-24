@@ -35,7 +35,7 @@ from uuid import uuid4
 from configs.config import get_config
 from core.plugins.external_tasks import call_external_task, TaskCancelled, TaskTimeout
 from core.plugins.runner_control import JobControl, TERMINAL_STATUSES, process_alive
-from core.plugins.managed_process import child_options, has_exited, stop_child, reap_completed, supervisor_parent_death_options
+from core.plugins.managed_process import child_options, child_environment, has_exited, stop_child, reap_completed, supervisor_parent_death_options
 from researcher.execution.lifecycle import BackendCapabilities, JobObservation, UnsupportedControl
 from core.plugins.task_runner import load_callable
 from core.utils.logger import get_logger, setup_plugin_file_logging, setup_logging
@@ -154,7 +154,7 @@ def supervise_job(job_dir: str, attempt_id: str) -> None:
         env.setdefault("RESEARCH_LOG_CONFIG", _LOG_CONFIG_PATH)
         deadline = time.monotonic() + _timeout(spec)
         options = child_options()
-        child = subprocess.Popen(cmd, cwd=str(_ROOT), env=worker_env(env), stdin=subprocess.DEVNULL, **options, **supervisor_parent_death_options())
+        child = subprocess.Popen(cmd, cwd=str(_ROOT), env=child_environment(worker_env(env)), stdin=subprocess.DEVNULL, **options, **supervisor_parent_death_options())
         control.update(attempt_id, {"worker_spawned": True, "worker_group": child.pid if options["start_new_session"] else None})
         while not has_exited(child):
             state = control.load()

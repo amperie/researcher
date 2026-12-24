@@ -265,10 +265,15 @@ def runs(live:bool=False, limit:int|None=None, cursor:str|None=None):
                     rows.append(provider_row(source,item))
             alerts.extend(safe(data.get("alerts", [])))
         except Exception:
-            alerts.append(source+" unavailable")
+            alerts.append((source or "Primary provider")+" unavailable")
     if not live:
         for name, path in journals().items():
-            rows.append(journal_row(name,path))
+            try:
+                rows.append(journal_row(name,path))
+            except Exception:
+                # A concurrently removed, truncated or incompatible journal is
+                # one unavailable source, not a failed entire workspace.
+                alerts.append("Journal " + name + " unavailable")
     if limit is None and cursor is None:
         # Legacy response including insertion order remains byte-shape compatible.
         return dict(runs=rows,alerts=alerts)
@@ -336,16 +341,18 @@ def detail(key:str):
     if key.startswith('history-'):
         items=history(ROOT).get(key)
         if items:return safe(timeline(key,items))
-    if key.startswith("journal-") and key[8:] in journals():
-        path = journals()[key[8:]]
+    if key.startswith("journal-") and (path := journals().get(key[8:])) is not None:
         steps = []
-        for i, state in CampaignJournal(path).steps():
+        try:
             from researcher.presentation import legacy_view
-            view=legacy_view(state.pop("_view",{}))
-            steps.append(step(view.get("title",f"Step {i}"),str(i),"recorded",view.get("summary",""),
-                state=state,output=state,metrics=view.get("metrics",{}),presentation=view.get("presentation",{}),
-                total=view.get("total"),files=view.get("files",[])))
-        return safe(dict(id=key,title=key[8:],profile=journal_profile(path),loops=[dict(title=key[8:],steps=steps)]))
+            for i, state in CampaignJournal(path).steps():
+                view=legacy_view(state.pop("_view",{}))
+                steps.append(step(view.get("title",f"Step {i}"),str(i),"recorded",view.get("summary",""),
+                    state=state,output=state,metrics=view.get("metrics",{}),presentation=view.get("presentation",{}),
+                    total=view.get("total"),files=view.get("files",[])))
+            return safe(dict(id=key,title=key[8:],profile=journal_profile(path),loops=[dict(title=key[8:],steps=steps)]))
+        except Exception as exc:
+            raise HTTPException(404, "Unavailable journal evidence") from exc
     return extension(key,"explorer.detail")
 
 
@@ -354,7 +361,11 @@ def extensions():
     import os
     from researcher import Plugin
     if manifest:=os.getenv("RESEARCHER_PRIMARY_EXPLORER"):
-        yield "", Plugin(manifest)
+        try:
+            primary = Plugin(manifest)
+        except (ValueError, OSError):
+            primary = None
+        yield "", primary
     for i, path in enumerate(filter(None,os.getenv("RESEARCHER_EXPLORERS","").split(os.pathsep))):
         try:
             plugin=Plugin(path)
@@ -368,7 +379,7 @@ def journal_row(name,path):
     profile=journal_profile(path)
     last=iso(path.stat().st_mtime)
     trials=[]
-    for index, step_id, title in CampaignJournal(path).trials():
+    for index, step_id, title in CampaignJournal(path).trials(strict=True):
         trials.append(row(f"{key}-trial-{step_id}",title or f"Step {step_id}",profile,
             "recorded",last,"Trial",parent=key,loop=0,step=index,number=len(trials)+1))
     return row(key,name,profile,"recorded",last,"Campaign",coverage="journal",trials=trials)

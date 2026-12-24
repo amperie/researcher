@@ -413,6 +413,8 @@ class Neo4jMemoryGraphStore(GraphCanonicalLookup):
             MATCH (node:ResearchKGNode)
             WHERE ($node_type IS NULL OR node.node_type = $node_type)
               AND ($node_key IS NULL OR node.canonical_id = $node_key OR node.display_name = $node_key)
+              AND (EXISTS { MATCH (:ResearchKGRecord)-[:PROJECTS_NODE]->(node) }
+                   OR EXISTS { MATCH (node)-[:KG_RELATION]-() })
             OPTIONAL MATCH (record:ResearchKGRecord)-[:PROJECTS_NODE]->(node)
             RETURN {
                 node_type: node.node_type,
@@ -458,6 +460,8 @@ class Neo4jMemoryGraphStore(GraphCanonicalLookup):
             """
             MATCH (node:ResearchKGNode)
             WHERE node.domain = $domain AND node.node_type = $node_type
+              AND (EXISTS { MATCH (:ResearchKGRecord)-[:PROJECTS_NODE]->(node) }
+                   OR EXISTS { MATCH (node)-[:KG_RELATION]-() })
             RETURN {
                 canonical_id: node.canonical_id,
                 display_name: node.display_name,

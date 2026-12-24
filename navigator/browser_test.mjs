@@ -22,6 +22,12 @@ try {
  const call=(method,params)=>new Promise(resolve=>{pending.set(++id,resolve);socket.send(JSON.stringify({id,method,params}))});
  async function evaluate(expression){const m=await call('Runtime.evaluate',{expression,returnByValue:true});assert.ok(!m.result.exceptionDetails,expression);return m.result.result.value}
  async function until(expr){for(let i=0;i<120;i++){if(await evaluate(expr))return;await delay(250)}assert.fail(expr)}
+ async function enter(){
+   const key={key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13}
+   await call('Input.dispatchKeyEvent',{type:'rawKeyDown',...key})
+   await call('Input.dispatchKeyEvent',{type:'char',text:'\r',unmodifiedText:'\r',...key})
+   await call('Input.dispatchKeyEvent',{type:'keyUp',...key})
+ }
 
 
  await until("document.querySelector('[data-id=journal-example]')")
@@ -35,6 +41,14 @@ try {
  await evaluate("document.querySelector('#allMode').click()")
  assert.ok(await evaluate("!document.querySelector('#list details')&&document.querySelectorAll('#list .run').length>=4"))
  await until("document.querySelector('#series')")
+ await evaluate("document.querySelector('#points button').focus()")
+ await enter()
+ assert.ok(await evaluate("document.activeElement.closest('#points')"),'Trend point retains keyboard focus')
+ const before=await evaluate("index")
+ await evaluate("($('next').disabled?$('prev'):$('next')).focus()")
+ await enter()
+ await until("index!=="+before)
+ assert.ok(await evaluate("['prev','next'].includes(document.activeElement.id)&&!document.activeElement.disabled"),'Timeline retains focus')
  await evaluate("document.querySelector('#points button').click()")
  await until("document.querySelector('[data-file]')")
  await evaluate("document.querySelector('[data-file]').click()")
@@ -56,6 +70,9 @@ try {
  await until("$('system').open")
  await evaluate("window.originalFetch=window.fetch;window.fetch=async()=>new Response('{}',{status:503});$('scanOrphans').click()")
  await until("$('orphanSummary').textContent.includes('failed')")
+ assert.ok(await evaluate("$('deleteOrphans').disabled"))
+ await evaluate("window.fetch=async()=>new Response(JSON.stringify({errors:['Unavailable authoritative source'],profiles:[{complete:false}],totals:{orphan_artifact_storage_objects:1}}),{status:200});$('scanOrphans').click()")
+ await until("$('orphanSummary').textContent.includes('Scan incomplete')")
  assert.ok(await evaluate("$('deleteOrphans').disabled"))
  await evaluate("window.fetch=window.originalFetch;$('system').close()")
  console.log('Explorer smoke passed')

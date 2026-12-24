@@ -129,11 +129,13 @@ class CampaignJournal:
         for i, raw in self._read("SELECT step,state FROM evidence ORDER BY step"):
             yield i, json.loads(raw)
 
-    def trials(self):
+    def trials(self, *, strict=False):
         try:
             rows = self._read("""SELECT step,json_extract(state,'$._view.title'),
                 json_type(state,'$._view.metrics') FROM evidence ORDER BY step""")
         except sqlite3.Error:
+            if strict:
+                raise
             return []
         return [(i, step, title) for i, (step, title, kind) in enumerate(rows) if kind == "object"]
 

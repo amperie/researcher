@@ -760,5 +760,3 @@ def _next_step_relations(domain: str, direction: str, title: str, step: dict[str
             "metadata": {"domain": domain},
         })
     return relations
-
-

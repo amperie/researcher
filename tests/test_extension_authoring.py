@@ -49,7 +49,9 @@ GOOD={"title":"Held-out accuracy","metrics":{"correct":2},"total":3,
 
 def test_view_schema_and_runtime():
     from jsonschema import Draft202012Validator
-    for name in ("presentation-v1","view-v1","provider-v1"):
+    from researcher.contracts import SCHEMA_NAMES
+    assert set(SCHEMA_NAMES) == {p.stem for p in (ROOT/"researcher/schemas").glob("*.json")}
+    for name in SCHEMA_NAMES:
         Draft202012Validator.check_schema(schema(name))
     Draft202012Validator(schema("view-v1")).validate(GOOD)
     assert validate_view(GOOD) is GOOD
@@ -146,7 +148,7 @@ def test_large_scientific_int_validation_does_not_overflow():
 
 
 def test_public_sdk_does_not_import_optional_implementation():
-    for path in (ROOT/"researcher").glob("*.py"):
+    for path in [*(ROOT/"researcher").rglob("*.py"), *(ROOT/"examples/extensions").rglob("*.py")]:
         for node in ast.walk(ast.parse(path.read_text())):
             names = [n.name for n in node.names] if isinstance(node,ast.Import) else [node.module] if isinstance(node,ast.ImportFrom) and node.level==0 else []
             assert not any(name and name.split(".")[0] in {"core","web","navigator","langgraph"} for name in names), path
@@ -209,3 +211,39 @@ def test_opted_in_parser_limits_do_not_reopen_effect(tmp_path,reply):
     with pytest.raises(ProviderOutputError):
         run(campaign,journal)
     assert inspect_journal(journal).pending is not None
+
+
+def test_unreadable_journal_does_not_hide_other_campaigns(tmp_path,monkeypatch):
+    from fastapi import HTTPException
+    from web import progress
+    _,campaign,journal=bundle(tmp_path,GOOD)
+    run(campaign,journal)
+    broken=tmp_path/"broken.db"
+    broken.write_bytes(b"not a database")
+    monkeypatch.setenv("RESEARCHER_JOURNALS",str(tmp_path))
+    monkeypatch.setattr(progress,"extensions",lambda:[])
+    monkeypatch.setattr(progress,"history",lambda _: {})
+    monkeypatch.setattr(progress,"execution_queue",lambda:None)
+    listing=progress.runs()
+    assert any(row["id"]=="journal-journal" for row in listing["runs"])
+    assert "Journal broken unavailable" in listing["alerts"]
+    assert not any(row["id"]=="journal-broken" for row in listing["runs"])
+    # The underlying evidence is never repaired or overwritten by the reader.
+    with pytest.raises(HTTPException) as exc:
+        progress.detail("journal-broken")
+    assert exc.value.status_code==404
+    assert broken.read_bytes()==b"not a database"
+
+
+def test_invalid_primary_explorer_does_not_hide_healthy_provider(tmp_path,monkeypatch):
+    from web import progress
+    good=tmp_path/"provider.json"
+    write(good,{"api":"researcher/1","command":["{python}","worker.py"],"methods":["explorer.runs"]})
+    (tmp_path/"worker.py").write_text(
+        'import json,sys\njson.load(sys.stdin)\nprint(json.dumps({"api":"researcher/1","result":{"runs":[{"id":"r","title":"Good","profile":"P","status":"recorded","last":"2026-01-01","kind":"Campaign"}]}}))\n')
+    monkeypatch.setenv("RESEARCHER_PRIMARY_EXPLORER",str(tmp_path/"missing.json"))
+    monkeypatch.setenv("RESEARCHER_EXPLORERS",str(good))
+    monkeypatch.setattr(progress,"execution_queue",lambda:None)
+    listing=progress.runs(live=True)
+    assert [r["id"] for r in listing["runs"]]==["provider0~r"]
+    assert listing["alerts"]==["Primary provider unavailable"]

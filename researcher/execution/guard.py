@@ -36,6 +36,35 @@ def idle(device, minimum):
     return False
 
 
+# The guard runs standalone on a worker host. Keep the owning parent from
+# reaping its group leader before signalling the group wherever waitid
+# supplies a non-reaping exit observation.
+_GROUP_WAIT = os.name == 'posix' and all(
+    hasattr(os, name) for name in ('waitid', 'P_PID', 'WEXITED', 'WNOHANG', 'WNOWAIT'))
+
+
+def child_exited(process):
+    if _GROUP_WAIT:
+        return os.waitid(os.P_PID,process.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT) is not None
+    return process.poll() is not None
+
+
+def signal_owned_group(process, sig):
+    # Caller must own the still-unreaped leader; never use a persisted PID.
+    try:
+        os.killpg(process.pid,sig)
+    except ProcessLookupError:
+        pass
+
+
+def reap_completed(process):
+    if _GROUP_WAIT:
+        # The leader's exit status is already fixed and its PID remains
+        # reserved. Remove leftover same-group descendants before wait().
+        signal_owned_group(process,signal.SIGKILL)
+    return process.wait()
+
+
 def terminate_tree(process, grace=8):
     """Terminate the owned group before reaping its leader where supported.
 
@@ -51,25 +80,20 @@ def terminate_tree(process, grace=8):
             process.kill()
         process.wait()
         return
-    def signal_group(sig):
-        try:
-            os.killpg(process.pid,sig)
-        except ProcessLookupError:
-            pass
-    signal_group(signal.SIGTERM)
-    if hasattr(os,'waitid') and hasattr(os,'WNOWAIT'):
+    signal_owned_group(process,signal.SIGTERM)
+    if _GROUP_WAIT:
         deadline=time.monotonic()+grace
         while time.monotonic()<deadline:
-            if os.waitid(os.P_PID,process.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT) is not None:
+            if child_exited(process):
                 break
             time.sleep(.1)
         # Never reap before killing the remaining process group.
-        signal_group(signal.SIGKILL)
+        signal_owned_group(process,signal.SIGKILL)
     else:
         try:
             process.wait(grace)
         except subprocess.TimeoutExpired:
-            signal_group(signal.SIGKILL)
+            signal_owned_group(process,signal.SIGKILL)
     process.wait()
 
 
@@ -99,6 +123,10 @@ def run():
             for key in ('PYTHONHOME','PYTHONPATH','VIRTUAL_ENV','__PYVENV_LAUNCHER__'):
                 env.pop(key,None)
         env.update(config['env'])
+        if _GROUP_WAIT:
+            # This script runs standalone on remote execution hosts, so keep
+            # the marker literal rather than importing the SDK there.
+            env["RESEARCHER_MANAGED_PROCESS_GROUP"]="1"
         if device!='cpu':
             env['CUDA_VISIBLE_DEVICES']=device
         elif config.get("cpu_only"):
@@ -127,12 +155,12 @@ def run():
         threading.Thread(target=watch,daemon=True).start()
         if os.name!='nt':
             signal.signal(signal.SIGHUP,signal.SIG_IGN)
-        while p.poll() is None:
+        while not child_exited(p):
             if not last or time.monotonic()-last>25:
                 terminate_tree(p)
                 return 125
             time.sleep(.3)
-        return p.returncode
+        return reap_completed(p)
 
 
 if __name__=='__main__':

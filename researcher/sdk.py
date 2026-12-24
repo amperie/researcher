@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from .journal import CampaignJournal
+from ._provider_process import run_provider
 from .contracts import (CampaignInfo, ContractError, JournalInfo, ProviderError,
                         ProviderManifest, StepInfo)
 import subprocess
@@ -53,9 +54,15 @@ class Plugin:
         encoded_request = encode(request)
         opted_in = self.manifest.view_contract == "researcher/view/1"
         try:
-            result = subprocess.run(self.command, cwd=self.root, input=encoded_request,
-                                    capture_output=True, encoding="utf-8", timeout=self.timeout,
-                                    env=env)
+            if self.manifest.process_lifecycle == "managed":
+                result = run_provider(self.command, cwd=self.root, request=encoded_request,
+                                      timeout=self.timeout, env=env)
+            else:
+                # Preserve the original legacy direct subprocess contract,
+                # including providers intentionally starting background work.
+                result = subprocess.run(self.command, cwd=self.root, input=encoded_request,
+                                        capture_output=True, encoding="utf-8", timeout=self.timeout,
+                                        env=env)
         except UnicodeError as exc:
             if opted_in:
                 from .presentation import ProviderOutputError

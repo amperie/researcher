@@ -20,6 +20,37 @@ Read one UTF-8 JSON document from stdin to EOF. Write a single JSON document to 
 
 Campaign results are shallow state patches. The journal commits a step only after success. _view applies to one step. Resume checks the campaign, manifest contents and provider location. Locally declared inputs and discoverable worker code are fingerprinted within bounded limits; remote workers and undeclared datasets remain unknown. Pin explicit inputs in the campaign and see the reproducibility guide in [SDK](sdk.md). Concurrent calls use fenced step reservations and do not hold a database write lock while a provider runs. A crash, timeout or ambiguous post-response failure requires explicit reconciliation before replay; legacy manifests retain retry after reported provider failure. For new providers set `"recovery_policy":"reconcile"` to require reconciliation on any call failure. Use the stable `(campaign, step)` pair as application-level idempotency key; exactly-once external effects are not guaranteed. See [checkpoint and recovery semantics](refactor/02-durability.md). Put large values in an artifact store and return references.
 
+
+### Optional ownership of a one-shot provider process
+
+For a new synchronous provider that must not leave same-process-group
+children running, set `"process_lifecycle":"managed"` in its manifest
+(in addition to `"recovery_policy":"reconcile"` if its effects need
+reconciliation). The strict manifest schema accepts `legacy` or
+`managed`; omission retains the historical `legacy` direct executable
+behavior, including providers intentionally launching background work.
+
+On POSIX with non-reaping child-exit observation, a managed direct call
+uses a private process session, UTF-8 stdin-to-EOF and private temporary
+stdout/stderr captures. It terminates any remaining owned-group children
+before releasing the leader PID on normal completion, failure or timeout,
+without changing the leader's exit code or the JSON response contract.
+A timeout still means the external effect may be uncertain; it is not
+safe replay permission. Do not use managed direct calls for long-lived
+background work: submit it via a documented execution backend instead.
+
+Managed queue guards and graph task bridges already own their workers'
+groups. They pass an inherited ownership marker so a nested managed
+provider stays in the outer group instead of creating a separate session;
+the outer task is then responsible for process-group cleanup, not the
+individual nested call. Preserve that inherited environment when launching
+additional tools. Platforms without safe non-reaping group ownership retain
+the legacy direct child-only behavior. Deliberately daemonized/new-session
+descendants, forcible termination of the owning process itself, arbitrary
+external child reaping, and non-POSIX process trees are not covered by this
+group-cleanup guarantee. No production or remote execution is implied by
+manifest preflight.
+
 ## Other interfaces
 
 Use `Plugin(path).call(method, **params)` for arbitrary JSON calls. Only declared methods are callable. The optional graph uses `researcher.bridge.Remote` to encode method calls as params with args, kwargs, config and optional context.totalTokens. Each capability is optional unless a selected stage requires it.

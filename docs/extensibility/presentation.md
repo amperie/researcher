@@ -101,3 +101,11 @@ Inspect `GET /workspace/runs`, `GET /workspace/runs/{id}`, and
 run ID verbatim, not the raw provider ID. Open the same local address in the
 browser for functional review. Handles must not be "." or ".."; they are
 opaque catalog IDs, not path segments or filenames to resolve.
+
+The graph's `DEV_ROOT` and the historical Explorer archive's configured file
+mapping are separate compatibility mechanisms. For a fully isolated graph
+history browser smoke, create a temporary HOME and write
+`$HOME/.config/researcher/storage.json` with an absolute mapping from
+`<checkout>/dev` to the disposable DEV_ROOT. This also redirects historical
+job-file reads; do not change a real workstation's mapping for a test.
+`tools/run_browser_smoke.py` demonstrates this isolation.

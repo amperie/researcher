@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 
+from researcher._provider_process import MANAGED_GROUP_ENV
+
 
 # Only an owning parent may signal a group. waitid(..., WNOWAIT) observes exit
 # without releasing the child PID, preventing process-group ID reuse between
@@ -19,6 +21,11 @@ _GROUP_TERMINATION = os.name == "posix" and all(
 
 def child_options():
     return {"start_new_session": _GROUP_TERMINATION}
+
+
+def child_environment(env):
+    """Tell nested opt-in SDK calls to stay in this supervisor's group."""
+    return {**env, **({MANAGED_GROUP_ENV: "1"} if _GROUP_TERMINATION else {})}
 
 
 def has_exited(process):

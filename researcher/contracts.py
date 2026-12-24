@@ -28,6 +28,7 @@ class ProviderManifest:
     recovery_policy: str = "legacy_retry"
     api: str = API_VERSION
     view_contract: str | None = None
+    process_lifecycle: str = "legacy"
 
     @classmethod
     def parse(cls, path: Path, spec: Any, *, strict=False) -> "ProviderManifest":
@@ -53,7 +54,11 @@ class ProviderManifest:
             invalid("recovery_policy", "expected reconcile or legacy_retry")
         if "view_contract" in spec and spec["view_contract"] != "researcher/view/1":
             invalid("view_contract", "expected researcher/view/1")
-        return cls(path, tuple(command), tuple(methods), timeout, policy if isinstance(policy,str) else "legacy_retry", view_contract=spec.get("view_contract"))
+        lifecycle = spec.get("process_lifecycle", "legacy")
+        if strict and lifecycle not in ("managed", "legacy"):
+            invalid("process_lifecycle", "expected managed or legacy")
+        return cls(path, tuple(command), tuple(methods), timeout, policy if isinstance(policy,str) else "legacy_retry",
+                   view_contract=spec.get("view_contract"), process_lifecycle="managed" if lifecycle == "managed" else "legacy")
 
     def supports(self, *methods: str) -> bool:
         return set(methods).issubset(self.methods)

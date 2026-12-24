@@ -186,8 +186,29 @@ def test_object_store_paging(stores, tmp_path):
     assert store.store_file(src, artifact_type="log")["uri"].startswith("https://bucket.s3.amazonaws.com/")
     client.list_objects_v2.side_effect = [
         dict(Contents=[{"Key": key}], IsTruncated=True, NextContinuationToken="more"),
-        dict(Contents=[{"Key": "b"}]),
+        dict(Contents=[{"Key": "b"}], IsTruncated=False),
     ]
     assert backend.list_keys() == [key, "b"]
     backend.delete(key)
     client.delete_object.assert_called_once_with(Bucket="bucket", Key=key)
+
+
+def test_graph_queries_ignore_detached_nodes_without_deleting_shared_entities():
+    # A replacement/deletion may detach an entity. Both retrieval paths must
+    # exclude the orphan while retaining relation-only endpoints; legacy
+    # record projections are accepted regardless of the record's domain.
+    tx = Mock()
+    endpoint = {"canonical_id": "relation-only", "record_ids": []}
+    tx.run.return_value = [{"item": endpoint}]
+    for lookup, params in (
+        (Neo4jMemoryGraphStore._query_nodes,
+         {"node_type": "dataset", "node_key": None, "edge_type": None, "limit": 10}),
+        (Neo4jMemoryGraphStore._list_candidates,
+         {"domain": "alpha", "node_type": "dataset", "limit": 10}),
+    ):
+        assert lookup(tx, params) == [endpoint]
+        query, *_ = tx.run.call_args.args
+        assert "EXISTS { MATCH (:ResearchKGRecord)-[:PROJECTS_NODE]->(node) }" in query
+        assert "OR EXISTS { MATCH (node)-[:KG_RELATION]-() }" in query
+        assert "DELETE" not in query
+        assert tx.run.call_args.kwargs == params

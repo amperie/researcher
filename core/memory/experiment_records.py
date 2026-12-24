@@ -192,5 +192,3 @@ def _proposal_lessons(proposal_name: str, evaluation_summary: dict[str, Any]) ->
     for feature in analysis.get("key_features") or []:
         lessons.append(f"Important feature: {feature}")
     return lessons
-
-

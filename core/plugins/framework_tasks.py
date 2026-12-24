@@ -20,6 +20,10 @@ def run_tests(payload: dict[str, Any]) -> dict[str, Any]:
     timeout = int(payload.get("timeout") or 0)
     staged_files = dict(payload.get("staged_files") or {})
     task_env = {str(k): str(v) for k, v in dict(payload.get("env") or {}).items()}
+    # Optional task env replacement must not drop outer group ownership.
+    from researcher._provider_process import MANAGED_GROUP_ENV
+    if os.environ.get(MANAGED_GROUP_ENV) == "1":
+        task_env[MANAGED_GROUP_ENV] = "1"
     base_cwd = payload.get("cwd") or None
     cmd = [str(part) for part in (payload.get("cmd") or []) if str(part)]
 

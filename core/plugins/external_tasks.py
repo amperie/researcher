@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from core.plugins.managed_process import child_options, stop_child, owns_group, has_exited, reap_completed
+from core.plugins.managed_process import child_options, child_environment, stop_child, owns_group, has_exited, reap_completed
 
 from core.utils import terminal_progress
 
@@ -94,7 +94,7 @@ def call_external_task(
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=worker_env(env),
+        env=child_environment(worker_env(env)),
         cwd=cwd,
         **child_options(),
     )

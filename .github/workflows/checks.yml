@@ -39,3 +39,5 @@ jobs:
       - run: node --check web/static/workspace.js
       - run: node --check web/static/records.js
       - run: node --check navigator/browser_test.mjs
+      - name: Actual browser smoke on disposable offline evidence
+        run: python tools/run_browser_smoke.py

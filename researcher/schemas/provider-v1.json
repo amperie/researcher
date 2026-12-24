@@ -41,6 +41,13 @@
     },
     "view_contract": {
       "const": "researcher/view/1"
+    },
+    "process_lifecycle": {
+      "enum": [
+        "legacy",
+        "managed"
+      ],
+      "default": "legacy"
     }
   },
   "additionalProperties": true

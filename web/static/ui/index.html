@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Researcher — Research workspace</title>
+  <link rel="stylesheet" href="/static/ui/styles.css">
+  <script type="module" src="/static/ui/shell/main.js"></script>
+</head>
+<body class="ui-shell" data-browsing="true">
+  <a class="ui-skip" href="#ui-main">Skip to selected run</a>
+  <header class="ui-topbar">
+    <a id="ui-brand" class="ui-brand" href="/ui">Researcher</a>
+    <button id="ui-browse" class="ui-browse" type="button" aria-controls="ui-library" aria-expanded="true">Browse runs</button>
+    <div class="ui-topbar-actions">
+      <span id="ui-freshness" class="ui-freshness" role="status" aria-live="polite">Loading sources…</span>
+      <button id="ui-refresh" type="button">Refresh</button>
+      <button id="ui-system" type="button" disabled>System</button>
+      <a id="ui-legacy" href="/">Legacy workspace</a>
+    </div>
+  </header>
+  <div class="ui-layout">
+    <aside id="ui-library" class="ui-library" aria-labelledby="ui-library-heading">
+      <div class="ui-library-header">
+        <h2 id="ui-library-heading" tabindex="-1">Runs</h2>
+        <label for="ui-search">Find a run</label>
+        <input id="ui-search" type="search" placeholder="Search titles, profiles, evidence…" autocomplete="off">
+        <div id="ui-tree-mode" class="ui-tree-mode" role="group" aria-label="Run organization">
+          <button id="ui-tree" type="button" aria-pressed="true">Campaign tree</button>
+          <button id="ui-all" type="button" aria-pressed="false">All runs</button>
+        </div>
+        <div class="ui-fast-filters">
+          <label>Source<select id="ui-source-filter"><option value="">All sources</option></select></label>
+          <label>Status<select id="ui-status-filter"><option value="">All statuses</option><option value="attention">Needs attention</option><option value="live">Live</option><option value="recorded">Recorded</option><option value="finished">Finished</option></select></label>
+        </div>
+        <details id="ui-filters" class="ui-filters">
+          <summary>More filters</summary>
+          <div class="ui-filter-grid">
+            <label>Profile<select id="ui-profile-filter"><option value="">All profiles</option></select></label>
+            <label>Year<select id="ui-year-filter"><option value="">All years</option></select></label>
+            <label>Campaign<select id="ui-campaign-filter"><option value="">All campaigns</option></select></label>
+            <label>Machine<select id="ui-machine-filter"><option value="">All machines</option></select></label>
+            <label class="ui-checkbox"><input type="checkbox" id="ui-multi-filter">Multiple loops only</label>
+            <label>Metric<select id="ui-metric-filter"><option value="">Any metric</option></select></label>
+            <label>Minimum<input type="number" id="ui-metric-min" step="any"></label>
+            <label>Maximum<input type="number" id="ui-metric-max" step="any"></label>
+          </div>
+          <p id="ui-metric-note" class="ui-muted" hidden>Filters use exact recorded saved-record values; legacy units and comparability may be unknown.</p>
+          <button id="ui-clear" type="button">Clear filters</button>
+        </details>
+      </div>
+      <div id="ui-source-notices" class="ui-source-notices"></div>
+      <div id="ui-library-status" class="ui-library-status" role="status" aria-live="polite"></div>
+      <nav id="ui-run-list" class="ui-run-list" aria-label="Runs"></nav>
+    </aside>
+    <main id="ui-main" class="ui-main" aria-busy="false">
+      <div id="ui-resource-header" class="ui-resource-header">
+        <h1 id="ui-title" tabindex="-1">Select a run</h1>
+        <div id="ui-meta" class="ui-meta"></div>
+        <div id="ui-notice" class="ui-notice" aria-live="polite"></div>
+        <nav id="ui-tabs" class="ui-tabs" aria-label="Run views" hidden>
+          <button type="button" data-view="overview" aria-current="page">Overview</button>
+          <button type="button" data-view="workflow">Workflow</button>
+          <button type="button" data-view="evidence">Evidence</button>
+          <button type="button" data-view="diagnostics">Diagnostics</button>
+        </nav>
+        <div id="ui-stage-select" class="ui-stage-select" hidden></div>
+        <div id="ui-resource-actions" class="ui-resource-actions" hidden>
+          <button id="ui-original" type="button">Original evidence</button>
+          <button id="ui-changes" type="button">Changes</button>
+          <button id="ui-state" type="button">State</button>
+          <button id="ui-record-tools" type="button" hidden>Record tools</button>
+          <button id="ui-ask" type="button" hidden>Ask archive</button>
+          <button id="ui-copy-link" type="button">Copy link</button>
+        </div>
+      </div>
+      <div id="ui-content" class="ui-content">
+        <p class="ui-empty">Choose a campaign, trial, or saved record to review its outcome and evidence.</p>
+      </div>
+    </main>
+  </div>
+  <dialog id="ui-dialog" class="ui-dialog" aria-label="Evidence and run tools"></dialog>
+</body>
+</html>

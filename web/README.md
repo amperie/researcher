@@ -50,3 +50,35 @@ The progression list follows the selected loop. Copy link preserves the selectio
 State and artifacts may contain sensitive data.
 Run `node navigator/browser_test.mjs` with Node 22 and Edge against a populated server
 with a multi-loop run and a saved record. Set CHROME_BIN for another Chromium executable.
+
+## Semantic workspace preview
+
+The opt-in `/ui` route renders versioned, host-validated semantic presentations
+through the shared component registry. The existing `/` workspace is still the
+default and remains the rollback option. The preview is **not yet feature
+complete**: saved-record editing, archive Ask, system maintenance and remaining
+migration gates are tracked in [the UX checkpoint](../docs/ux/03-engine-checkpoint.md).
+No provider changes are required for legacy views. See the
+[normative UX specification](../docs/ux-engineering.md) and the
+[public semantic extension guide](../docs/extensibility/semantic-presentation.md).
+
+To develop and test the preview from the repository root:
+
+```sh
+npm ci
+npm run check:generated
+npm run build:ui
+npm run check:boundaries
+npm run test:compiler
+npx playwright install --with-deps chromium
+npm run test:ui
+```
+
+The compiled browser modules are checked in so production deployment does not
+need Node. Browser tests use isolated synthetic fixtures and never run research
+experiments or access live providers. `PYTHON` selects the test Python environment
+(with `.[graph,test]` installed), and `CHROME_BIN` optionally selects a local
+Chromium executable. CI uses the Playwright-pinned Chromium and Liberation Sans
+font. The visual snapshots are restored from tracked base64 text; deliberate
+visual updates require generating, reviewing and explicitly capturing the
+new screenshots with `python tools/ui_visual_baselines.py --capture`.

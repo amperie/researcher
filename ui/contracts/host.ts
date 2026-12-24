@@ -37,6 +37,7 @@ export interface WorkflowSelection {
   loop: number | null;
   step: number | null;
   explicit: boolean;
+  kind?: "workflow" | "record_sections";
   loops: { title: string; steps: StepSummary[] }[];
 }
 export interface PresentationIssue { path: string; message: string }
@@ -44,6 +45,13 @@ export interface UnavailableSection { id: string | null; reason: string }
 export interface ResourceRequest {
   scope: ResourceScope;
   view: SemanticView;
+  loop?: number;
+  step?: number;
+}
+export interface ResourceLink {
+  ref: string;
+  kind: "stage" | "resource";
+  scope: ResourceScope;
   loop?: number;
   step?: number;
 }

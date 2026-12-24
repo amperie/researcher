@@ -18,3 +18,5 @@ build/
 node_modules/
 playwright-report/
 test-results/
+
+ui/tests/.visual-snapshots/

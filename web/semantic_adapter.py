@@ -27,7 +27,7 @@ LIFECYCLE = frozenset(("queued", "running", "cancelling", "completed", "succeede
                        "ready", "empty", "loading", "error", "verified", "proposed",
                        "reviewed", "indeterminate"))
 SAFE_ID = re.compile(r"(?!\.{1,2}$)[A-Za-z0-9_.:~-]{1,160}\Z")
-SAFE_HANDLE = re.compile(r"[A-Za-z0-9_.-]{1,256}\Z")
+
 MAX_MODELS = 90
 MAX_ITEMS = 200
 MAX_INLINE = 128 * 1024
@@ -68,6 +68,14 @@ def _digest(*parts):
 
 def _id(prefix, *parts):
     return prefix + "-" + _digest(*parts)[:32]
+
+
+def _legacy_handle(value):
+    # Preserve valid existing URL-encoded legacy segments (including Unicode
+    # and spaces). The public semantic handle remains our ASCII opaque ref.
+    return (isinstance(value,str) and 0<len(value)<=512 and value not in (".","..")
+            and not any(c in value for c in ("/","\\"))
+            and not any(ord(c)<32 or ord(c)==127 for c in value))
 
 
 def _finite(value):
@@ -184,8 +192,7 @@ class _Builder:
             item["source"] = source
         if location is not None:
             self.selections[ref] = dict(location)
-        if (self.source == "provider" and isinstance(provider_handle, str) and
-                SAFE_HANDLE.fullmatch(provider_handle) and provider_handle not in (".", "..")):
+        if (self.source == "provider" and _legacy_handle(provider_handle)):
             item.update(handle=ref, availability="unknown",
                         reason="Provider handle; availability checked when opened.")
             self.artifacts[ref] = {"kind": "provider", "handle": provider_handle,

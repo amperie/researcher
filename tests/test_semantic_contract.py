@@ -180,7 +180,7 @@ def test_duplicate_ref_invalid_competing_declaration_cannot_choose_other_artifac
     {"denominator":120},
     {"comparison":{"status":"unknown"}},
     {"comparison":{"status":"comparable","scope":"same split"}},
-    {"comparison":{"status":"comparable","protocol_id":"split"}}, 
+    {"comparison":{"status":"comparable","protocol_id":"split"}},
     {"baseline":{"label":"control","value":None}},
     {"baseline":{"label":"control","value":None,"missing_reason":"not collected"}},
     {"unit":None},

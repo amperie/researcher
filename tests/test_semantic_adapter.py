@@ -238,3 +238,14 @@ def test_result_failed_evidence_and_implicit_metric_file_alias():
     assert "failed or incomplete evidence" in by_name["loss"]["description"]
     evidence = next(item for item in items(result, "evidence_list") if item["label"] == "Experiment results")
     assert result.artifacts[evidence["handle"]]["value"][0]["metrics"]["loss"] == .001
+
+def test_legacy_unicode_handle_preserves_existing_single_segment_without_path():
+    detail = provider_fixture()
+    step = detail["loops"][0]["steps"][0]
+    step["files"].extend([{"name": "unicode", "handle": "sample ⅛.json"},
+                          {"name": "traversal", "handle": ".."},
+                          {"name": "windows path", "handle": "sub\\file"}])
+    result = mapped(detail, scope_id="provider2")
+    files = items(result, "artifact_list")
+    assert result.artifacts[files[-3]["handle"]]["handle"] == "sample ⅛.json"
+    assert "handle" not in files[-2] and "handle" not in files[-1]

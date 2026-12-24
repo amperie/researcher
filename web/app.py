@@ -42,6 +42,12 @@ def index() -> FileResponse:
     return FileResponse(STATIC_ROOT / "index.html", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/ui")
+def semantic_workspace() -> FileResponse:
+    """Opt-in semantic workspace; the existing root stays the default."""
+    return FileResponse(STATIC_ROOT / "ui" / "index.html", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/runs")
 def api_runs(
     profile: str | None = Query(default=None),

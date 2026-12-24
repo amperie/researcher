@@ -90,19 +90,34 @@ def run(campaign, db, *, limit=None):
     with CampaignJournal(db).writer() as journal:
         extra = {"run_id": journal.run_id()} if hosts else {}
         while True:
-            i, state = journal.resume(key, spec.get("initial", {}))
+            stop_after = len(steps) if limit is None else min(limit, len(steps))
+            i, state = journal.resume(key, spec.get("initial", {}), limit=stop_after)
             if i == len(steps) or (limit is not None and i >= limit):
                 return state
             step = steps[i]
             state = dict(state)
             state.pop("_view", None)
-            patch = providers[step["provider"]].call(step["method"], state=state,
-                config=step.get("config", {}), step=i, campaign=key,**extra)
+            provider = providers[step["provider"]]
+            try:
+                patch = provider.call(step["method"], state=state,
+                    config=step.get("config", {}), step=i, campaign=key,**extra)
+            except subprocess.TimeoutExpired:
+                # A lost response can hide an already-completed external effect.
+                journal.uncertain = True
+                raise
+            except Exception:
+                # Existing v1 providers may correct reported failures and resume.
+                # New providers can require explicit reconciliation on any failure.
+                journal.uncertain = provider.spec.get("recovery_policy") == "reconcile"
+                raise
+            # Any failure after a successful call is an ambiguous commit, not a
+            # license to run the provider again.
+            journal.uncertain = True
             if 'reduce' in step:
                 from .execution.batch import dispatch
                 folder=Path(str(db)+'.jobs')/extra['run_id']/str(i)
                 outputs=dispatch(folder,hosts,patch['jobs'],campaign_id=extra['run_id'])
-                patch=providers[step['provider']].call(step['reduce'],state=state,config=step.get('config',{}),
+                patch=provider.call(step['reduce'],state=state,config=step.get('config',{}),
                     step=i,campaign=key,outputs=outputs,**extra)
             if not isinstance(patch, dict):
                 raise TypeError("Step must return an object")

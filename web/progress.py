@@ -71,17 +71,27 @@ def stage_outcome(item):
 def timeline(key,items):
     loops=[]
     last=None
+    scoped={}
     for file,profile,name,item in items:
         s=item['state']
         loop=s.get('research_direction') or name
+        run_id=s.get('checkpoint_run_id')
         token=(loop,s.get('loop_index'),s.get('iteration'),s.get('trial_context',{}).get('id') if isinstance(s.get('trial_context'),dict) else None)
-        if not loops or token!=last:
-            loops.append(dict(title=loop,steps=[]))
-            last=token
+        if run_id:
+            if run_id not in scoped:
+                scoped[run_id]=dict(title=loop,steps=[])
+                loops.append(scoped[run_id])
+            group=scoped[run_id]
+            last=None
+        else:
+            if not loops or token!=last:
+                loops.append(dict(title=loop,steps=[]))
+                last=token
+            group=loops[-1]
         written=item['writes']
         outcome={k:s[k] for k in written if k in s}
         status,summary=stage_outcome(item)
-        loops[-1]['steps'].append(step(label(item['stage']),item['stage'],status,
+        group['steps'].append(step(label(item['stage']),item['stage'],status,
             summary,item['date'],'Stage snapshot',s,output=outcome))
     if not loops:
         raise HTTPException(404, "No saved snapshots")

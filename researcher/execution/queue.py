@@ -1,5 +1,6 @@
 """Durable, single-controller queue. All transitions serialize in SQLite."""
 from contextlib import contextmanager
+from pathlib import Path
 import json
 import sqlite3
 import time
@@ -14,7 +15,7 @@ class QueueReader:
     """Read a configured queue without starting a scheduler or creating tables."""
 
     def __init__(self, path):
-        self.path = path.resolve()
+        self.path = Path(path).resolve()
 
     @contextmanager
     def transaction(self):
@@ -82,7 +83,7 @@ class QueueReader:
 
 class Queue(QueueReader):
     def __init__(self, path):
-        self.path = path
+        self.path = Path(path).resolve()
         with self.transaction() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, request_id TEXT UNIQUE,
@@ -149,15 +150,37 @@ class Queue(QueueReader):
         with self.transaction() as db:
             db.execute("INSERT OR REPLACE INTO workers VALUES(?,?,?)",(name,time.time(),json.dumps(info)))
 
+    @staticmethod
+    def worker_busy(db, worker):
+        return db.execute("SELECT 1 FROM jobs WHERE state IN ('running','cancelling') AND json_extract(data,'$.worker')=?", (worker,)).fetchone()
+
     def claim(self, worker, host, accepts, device=None):
-        with self.transaction() as db:
-            if db.execute("SELECT 1 FROM jobs WHERE state IN ('running','cancelling') AND json_extract(data,'$.worker')=?",(worker,)).fetchone():
+        # Snapshot candidates without holding a write lock during a provider call.
+        with QueueReader.transaction(self) as db:
+            if self.worker_busy(db, worker):
                 return
-            for (raw,) in db.execute("SELECT data FROM jobs WHERE state='queued' ORDER BY priority DESC,created").fetchall():
-                j = json.loads(raw)
-                if j['ready'] > time.time() or self.dependency(db, j).get('dependency_status') in ('waiting', 'blocked') or not accepts(j):
+            candidates = [raw for (raw,) in db.execute(
+                "SELECT data FROM jobs WHERE state='queued' ORDER BY priority DESC,created")
+                if (j := json.loads(raw))['ready'] <= time.time()
+                and self.dependency(db, j).get('dependency_status') not in ('waiting', 'blocked')]
+        for raw in candidates:
+            j = json.loads(raw)
+            job_id = j['id']
+            if not accepts(j):
+                continue
+            # Compare-and-set the exact candidate, including priority/request,
+            # and recheck dependencies and worker ownership under the lock.
+            with self.transaction() as db:
+                if self.worker_busy(db, worker):
+                    return
+                current = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
+                if not current or current[0] != raw:
                     continue
-                if device and device!='cpu':j['device']=device
+                j = json.loads(raw)
+                if j['state'] != 'queued' or j['ready'] > time.time() or self.dependency(db, j).get('dependency_status') in ('waiting', 'blocked'):
+                    continue
+                if device and device != 'cpu':
+                    j['device'] = device
                 j.update(state='running', worker=worker, lease=uuid4().hex, host=j['host'] or host,
                          attempts=j['attempts']+1)
                 return self.write(db,j,'claimed')

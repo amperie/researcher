@@ -15,6 +15,7 @@ from core.utils.stdio import configure_output as _configure_output
 from configs.config import dev_path
 from core.handoffs import resolve_next_step_seed, resolve_proposal_seed, resolve_run_handoff_seed
 from core.graph.builder import pipeline_steps
+from core.graph import checkpoints
 from core.maintenance.dev_cleanup import run_periodic_dev_cleanup
 from core.pipeline_resume import build_resume_state, ensure_resume_state_for_node
 from core.utils.logger import setup_logging, get_logger, temporarily_raise_console_log_level
@@ -103,9 +104,7 @@ def _write_state_snapshot(profile_name: str, step_name: str, state: dict[str, An
             serialisable[key] = value
         except Exception:
             log.debug("main | Skipping non-serialisable key %r", key)
-    out_path = dev_path("state", profile_name, f"after_{step_name}.json")
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    FileStore.snapshot(out_path, serialisable)
+    checkpoints.write(dev_path("state", profile_name), step_name, serialisable)
 
 
 def _format_brainstorm_cli_output(text: str) -> str:
@@ -346,7 +345,10 @@ def run_pipeline_graph(
     if profile.get("scientific_research"):
         from core.plugins.loader import load_adapter
         begin_loop = load_adapter(profile).begin_loop
+        parent_run_id = initial_state.get("checkpoint_run_id")
         initial_state = begin_loop(profile, initial_state)
+        if parent_run_id:
+            initial_state["checkpoint_run_id"] = parent_run_id
     graph = build_graph(profile, start_node=start_node)
     steps = pipeline_steps(profile)
     if start_node in steps:
@@ -806,6 +808,11 @@ def _load_resume_snapshot(
         raise ValueError(f"Resume snapshot is not valid JSON: {path}: {exc}") from exc
     if not isinstance(state, dict):
         raise ValueError(f"Resume snapshot must contain a JSON object: {path}")
+    expected_stage = None
+    if snapshot == "auto":
+        steps = pipeline_steps(profile)
+        expected_stage = _canonical_step_name(steps[steps.index(start_node) - 1])
+    checkpoints.verify(state, profile_name, path, expected_stage)
     state.setdefault("profile_name", profile_name)
     state.setdefault("errors", [])
     return state
@@ -821,7 +828,7 @@ def _resume_snapshot_path(profile_name: str, profile: dict[str, Any], start_node
     if index <= 0:
         raise ValueError("--resume-snapshot auto requires --start-node to be after the first pipeline node")
     previous = _canonical_step_name(steps[index - 1])
-    return dev_path("state", profile_name, f"after_{previous}.json")
+    return checkpoints.resolve(dev_path("state", profile_name), previous)
 
 
 def _canonical_step_name(node_name: str) -> str:

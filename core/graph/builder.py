@@ -8,6 +8,7 @@ from __future__ import annotations
 from researcher.storage import FileStore
 import functools
 import json
+from uuid import uuid4
 from typing import Callable
 
 from langgraph.graph import StateGraph, END
@@ -16,6 +17,7 @@ from configs.config import dev_path
 from core.graph.nodes import STEP_REGISTRY
 from core.graph.state import ResearchState
 from core.graph.metrics import failed_evidence
+from core.graph import checkpoints
 from core.utils.logger import get_logger
 from core.utils import terminal_progress
 
@@ -46,6 +48,9 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None) -> Cal
 
     def execute(state):
         stage_label = step_name
+        owned = {k: state[k] for k in ("checkpoint_run_id", "checkpoint_parent_run_id") if k in state}
+        if owned:
+            owned["checkpoint_stage_attempt_id"] = uuid4().hex
         if profile.get("scientific_research") and state.get("scientific_state"):
             from core.plugins.loader import load_adapter
             provider = load_adapter(profile)
@@ -56,17 +61,22 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None) -> Cal
                 stage_label = step_name + " (supervisor-routed)"
         else:
             delta = fn(state, profile)
-        merged_state = {**state, **(delta or {})}
+        delta = {**(delta or {})}
+        state.update(owned)
+        delta.update(owned)
+        merged_state = {**state, **delta}
         outcome = _stage_outcome(profile, step_name, merged_state, state)
         delta = {**(delta or {}), "pipeline_outcome": outcome}
         merged_state.update(delta)
         if profile.get("scientific_research") and merged_state.get("scientific_state"):
             # Preserve the actual completed stage before attempting remote state persistence.
-            _write_state_snapshot(str(profile.get("name") or "default"), step_name, merged_state)
+            _write_state_snapshot(str(profile.get("name") or "default"), step_name, {**merged_state,
+                "pipeline_outcome": {**outcome, "status":"partial", "reason":"Provider snapshot pending"}})
             from core.plugins.loader import load_adapter
             save_snapshot = load_adapter(profile).save_snapshot
             delta = {**(delta or {}), "scientific_state": save_snapshot(profile, merged_state, stage_label)}
             merged_state.update(delta)
+            merged_state.update(owned)
         _write_state_snapshot(str(profile.get("name") or state.get("profile_name") or "default"), step_name, merged_state)
         from core.graph.history import record
         record(dev_path("state", str(profile.get("name") or state.get("profile_name") or "default")), step_name, merged_state, delta)
@@ -109,9 +119,7 @@ def _write_state_snapshot(profile_name: str, node_name: str, state: dict) -> Non
             serialisable[key] = value
         except Exception:
             log.debug("builder | Skipping non-serialisable key %r for snapshot %s", key, step_name)
-    out_path = dev_path("state", profile_name, f"after_{step_name}.json")
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    FileStore.snapshot(out_path, serialisable)
+    checkpoints.write(dev_path("state", profile_name), step_name, serialisable)
 
 
 def pipeline_steps(profile: dict) -> list[str]:
@@ -171,7 +179,9 @@ def build_graph(profile: dict, *, start_node: str | None = None):
         log.debug("builder | Added node: %s", step_name)
 
     # Wire linear edges
-    graph.set_entry_point(steps[0])
+    graph.add_node("researcher_begin_run", checkpoints.begin)
+    graph.set_entry_point("researcher_begin_run")
+    graph.add_edge("researcher_begin_run", steps[0])
     for i in range(len(steps) - 1):
         if steps[i] == "implement" and profile.get("director", {}).get("enabled"):
             graph.add_conditional_edges(steps[i], lambda state: (

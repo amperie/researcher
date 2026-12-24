@@ -50,6 +50,12 @@ class FileStore:
             tmp.unlink(missing_ok=True)
 
     @staticmethod
+    def link(source, target):
+        """Atomically expose a completed file without overwriting an existing path."""
+        import os
+        os.link(source, target)
+
+    @staticmethod
     def append_result(folder, result):
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)

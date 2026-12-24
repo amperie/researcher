@@ -121,7 +121,8 @@ def _cleanup_state_snapshots(
     if not state_dir.exists():
         return
     files = sorted(
-        (path for path in state_dir.rglob("after_*.json") if path.is_file()),
+        (path for path in state_dir.rglob("after_*.json") if path.is_file()
+         and path.relative_to(state_dir).parts[1:2] != ("runs",)),
         key=lambda path: path.stat().st_mtime,
         reverse=True,
     )

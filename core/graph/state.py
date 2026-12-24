@@ -15,6 +15,9 @@ class ResearchState(TypedDict, total=False):
     # -------------------------------------------------------------------------
     # Input / control
     # -------------------------------------------------------------------------
+    checkpoint_run_id: str
+    checkpoint_parent_run_id: str
+    checkpoint_stage_attempt_id: str
     pipeline_outcome: dict
     """Framework-owned lifecycle projection: last executed stage, status and reason."""
     scientific_state: dict

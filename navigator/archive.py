@@ -70,7 +70,7 @@ def collect(root=ROOT, mongo=True):
     def add(profile, data, date, stage, title, summary, groups, source, fallback):
         direction = data.get("research_direction") or data.get("root_research_direction") or title
         family = identity(profile,data.get("root_run_family_id") or fallback)
-        loop = identity(direction,data.get("source_next_step_record_id") or "",data.get("source_proposal_seed_record_id") or "",data.get("campaign_variant_id") or "")
+        loop = data.get("checkpoint_run_id") or identity(direction,data.get("source_next_step_record_id") or "",data.get("source_proposal_seed_record_id") or "",data.get("campaign_variant_id") or "")
         f = families.setdefault(family,dict(id=family,title=data.get("root_research_direction") or direction,profile=profile,loops={}))
         if data.get("inspector_record_id"):
             f.setdefault("record_ids",[]).append(data["inspector_record_id"])
@@ -81,16 +81,25 @@ def collect(root=ROOT, mongo=True):
                 index.setdefault((profile,key,data[key]),{})[(family,loop)]=f["loops"][loop]
         steps.append(dict(state={k:v for k,v in data.items() if k in FIELDS or k in ("research_direction","research_mode","trial_context","status","director_history")},date=str(date or ""),stage=label(stage),title=title,summary=summary,groups=groups,source=source))
 
-    for path in sorted(FileStore.match(runtime_path(root/"dev/state"), "*/after_*.json")):
+    state_root = runtime_path(root/"dev/state")
+    scoped = sorted(FileStore.match(state_root, "*/runs/*/after_*.json"))
+    scoped_aliases = {(path.parents[2], path.parent.name, path.name) for path in scoped}
+    for path in scoped + sorted(FileStore.match(state_root, "*/after_*.json")):
         try:
             data=FileStore.load(path)
             stage=path.stem[6:]
+            if path.parent.parent.name == "runs":
+                profile_name = path.parents[2].name
+            else:
+                profile_name = path.parent.name
+                if (path.parent, data.get("checkpoint_run_id"), path.name) in scoped_aliases:
+                    continue
             keys=[k for k,s in STAGES.items() if s==stage]
             keys += {"store_results":["experiment_results"],"rank_next_steps":["next_steps"],"prepare_experiment":["experiment_artifacts"]}.get(stage,[])
             keys += ["errors","logs","prompt","scientific_state","director_decision"]
             groups={FIELDS[k]:list(fields(data[k],FIELDS[k])) for k in keys if data.get(k)}
             summary=" · ".join(f"{len(data[k])} {FIELDS[k].lower()}" if isinstance(data[k],list) else FIELDS[k] for k in keys if data.get(k))
-            add(path.parent.name,data,datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat(),stage,label(stage),summary or "Checkpoint saved. No step outcome was captured.",groups,"Saved checkpoint (file date)",data.get("research_direction") or path.name)
+            add(profile_name,data,datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat(),stage,label(stage),summary or "Checkpoint saved. No step outcome was captured.",groups,"Saved checkpoint (file date)",data.get("research_direction") or path.name)
         except (OSError,ValueError,AttributeError):
             alerts.append(f"Could not read the {label(path.stem[6:])} checkpoint for {path.parent.name}.")
     if mongo:

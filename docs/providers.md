@@ -18,7 +18,7 @@ Read one UTF-8 JSON document from stdin to EOF. Write a single JSON document to 
 {"api":"researcher/1","result":{"score":0.74,"_view":{"title":"Evaluation","metrics":{"score":0.74}}}}
 ```
 
-Campaign results are shallow state patches. The journal commits a step only after success. _view applies to one step. Resume checks the campaign, manifest contents and provider location. Worker code and datasets are not hashed automatically. Pin them in the manifest or campaign. Concurrent calls serialize writes. A crash after an external effect and before commit may replay a step. Use application-level idempotency for side effects. Put large values in an artifact store and return references.
+Campaign results are shallow state patches. The journal commits a step only after success. _view applies to one step. Resume checks the campaign, manifest contents and provider location. Worker code and datasets are not hashed automatically. Pin them in the manifest or campaign. Concurrent calls use fenced step reservations and do not hold a database write lock while a provider runs. A crash, timeout or ambiguous post-response failure requires explicit reconciliation before replay; legacy manifests retain retry after reported provider failure. For new providers set `"recovery_policy":"reconcile"` to require reconciliation on any call failure. Use the stable `(campaign, step)` pair as application-level idempotency key; exactly-once external effects are not guaranteed. See [checkpoint and recovery semantics](refactor/02-durability.md). Put large values in an artifact store and return references.
 
 ## Other interfaces
 

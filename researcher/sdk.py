@@ -30,13 +30,26 @@ class Plugin:
         return set(methods).issubset(self.methods)
 
     def call(self, method: str, **params: Any) -> Any:
+        from .events import span, context
+        from .execution.lineage import current_campaign
+        from uuid import uuid4
+        with span("provider." + str(method)[:96], campaign_id=context().get("campaign_id") or current_campaign(), call_id=uuid4().hex) as operation:
+            result = self._call(method, **params)
+            # Optional, explicitly measured provider usage. Unknown otherwise.
+            usage = result.get("usage") if isinstance(result, dict) else None
+            if isinstance(usage, dict):
+                operation.complete(**{k: usage[k] for k in ("input_tokens", "output_tokens", "total_tokens") if k in usage})
+            return result
+
+    def _call(self, method: str, **params: Any) -> Any:
         if method not in self.methods:
             raise ContractError(f"{self.manifest.path}: Unknown method {method!r}; declared: {sorted(self.methods)}")
         request = dict(api="researcher/1", method=method, params=params)
         from .execution.lineage import current_campaign
-        env = {**os.environ, "PYTHONIOENCODING":"utf-8"}
+        from .events import environment
+        env = {**os.environ, "PYTHONIOENCODING":"utf-8", **environment()}
         if campaign_id := current_campaign():
-            env["RESEARCHER_CAMPAIGN_ID"] = campaign_id
+            env.setdefault("RESEARCHER_CAMPAIGN_ID", campaign_id)
         result = subprocess.run(self.command, cwd=self.root, input=encode(request),
                                 capture_output=True, encoding="utf-8", timeout=self.timeout,
                                 env=env)
@@ -71,6 +84,8 @@ def _load_campaign(campaign, *, strict=False):
     manifests = spec.get("providers")
     if not isinstance(manifests, dict) or not manifests or not all(isinstance(v, str) and v for v in manifests.values()):
         raise ContractError(f"{path}: Invalid providers; expected name-to-manifest-path object")
+    if spec.get("reproducibility_policy", "annotate") not in ("annotate", "strict"):
+        raise ContractError(f"{path}: reproducibility_policy must be annotate or strict")
     if strict and any(not k.strip() for k in manifests):
         raise ContractError(f"{path}: providers: expected nonempty provider names")
     providers = {k: Plugin(path.parent / v) for k, v in manifests.items()}
@@ -139,15 +154,29 @@ def journal_steps(db: str | os.PathLike[str]) -> Iterator[tuple[int, dict[str, A
     yield from CampaignJournal(path).steps()
 
 
+def journal_reproducibility(db: str | os.PathLike[str]) -> list[dict[str, Any]]:
+    """Inspect separately persisted reproducibility attempts without changing v1 state."""
+    path = _journal_path(db)
+    if not path.is_file():
+        raise FileNotFoundError(f"Journal not found: {path}. Run a campaign first.")
+    return CampaignJournal(path).reproducibility()
+
+
 def run(campaign: str | os.PathLike[str], db: str | os.PathLike[str], *, limit: int | None=None) -> dict[str, Any]:
     """Execute or resume a trusted campaign. Each step returns a JSON state patch."""
     if limit is not None and (type(limit) is not int or limit < 0):
         raise ValueError("Invalid step limit")
     spec, providers, steps, hosts, info = _load_campaign(campaign)
+    from .reproducibility import capture_manifest, provider_evidence, refresh_manifest, trial_manifest, planned_config_evidence, complete_manifest
+    from .events import scope
     key = info.key
+    policy = spec.get("reproducibility_policy", "annotate")
+    if policy not in ("annotate", "strict"):
+        raise ContractError("reproducibility_policy must be annotate or strict")
     db = _journal_path(db)
     with CampaignJournal(db).writer() as journal:
-        extra = {"run_id": journal.run_id()} if hosts else {}
+        run_identifier = journal.run_id()
+        extra = {"run_id": run_identifier} if hosts else {}
         while True:
             stop_after = len(steps) if limit is None else min(limit, len(steps))
             i, state = journal.resume(key, spec.get("initial", {}), limit=stop_after)
@@ -157,27 +186,59 @@ def run(campaign: str | os.PathLike[str], db: str | os.PathLike[str], *, limit: 
             state = dict(state)
             state.pop("_view", None)
             provider = providers[step["provider"]]
-            try:
-                patch = provider.call(step["method"], state=state,
-                    config=step.get("config", {}), step=i, campaign=key,**extra)
-            except subprocess.TimeoutExpired:
-                # A lost response can hide an already-completed external effect.
+            manifest = capture_manifest(
+                scope="campaign_step", config={"campaign": spec, "hosts": hosts}, root=info.path.parent,
+                providers={name: provider_evidence(item.spec, item.root) for name, item in providers.items()},
+                state={**state, "execution_config": {
+                    **(state["execution_config"] if isinstance(state.get("execution_config"), dict) else {}),
+                    **(step["config"] if isinstance(step.get("config"), dict) else {})}},
+                protocol=spec.get("evaluation"), remote=bool(hosts))
+            manifest["inputs"]["configuration"]["value"]["planned_files"] = planned_config_evidence(
+                steps, root=info.path.parent)
+            complete_manifest(manifest)
+            manifest["identity"] = {"run_id": run_identifier, "step": i + 1,
+                                    "attempt_id": journal.reservation_id}
+            manifest = journal.record_manifest(i + 1, key, manifest, policy=policy)
+            with scope(campaign_id=key, run_id=run_identifier, stage=f"step-{i+1}",
+                       attempt_id=journal.reservation_id):
+                try:
+                    patch = provider.call(step["method"], state=state,
+                        config=step.get("config", {}), step=i, campaign=key,**extra)
+                except subprocess.TimeoutExpired:
+                    # A lost response can hide an already-completed external effect.
+                    journal.uncertain = True
+                    raise
+                except Exception:
+                    # Existing v1 providers may correct reported failures and resume.
+                    # New providers can require explicit reconciliation on any failure.
+                    journal.uncertain = provider.spec.get("recovery_policy") == "reconcile"
+                    raise
+                # Any failure after a successful call is an ambiguous commit, not a
+                # license to run the provider again.
                 journal.uncertain = True
-                raise
-            except Exception:
-                # Existing v1 providers may correct reported failures and resume.
-                # New providers can require explicit reconciliation on any failure.
-                journal.uncertain = provider.spec.get("recovery_policy") == "reconcile"
-                raise
-            # Any failure after a successful call is an ambiguous commit, not a
-            # license to run the provider again.
-            journal.uncertain = True
-            if 'reduce' in step:
-                from .execution.batch import dispatch
-                folder=Path(str(db)+'.jobs')/extra['run_id']/str(i)
-                outputs=dispatch(folder,hosts,patch['jobs'],campaign_id=extra['run_id'])
-                patch=provider.call(step['reduce'],state=state,config=step.get('config',{}),
-                    step=i,campaign=key,outputs=outputs,**extra)
-            if not isinstance(patch, dict):
-                raise TypeError("Step must return an object")
-            journal.append(i+1, key, encode({**state, **patch}))
+                if 'reduce' in step:
+                    from .execution.batch import dispatch
+                    folder=Path(str(db)+'.jobs')/extra['run_id']/str(i)
+                    outputs=dispatch(folder,hosts,patch['jobs'],campaign_id=extra['run_id'])
+                    patch=provider.call(step['reduce'],state=state,config=step.get('config',{}),
+                        step=i,campaign=key,outputs=outputs,**extra)
+                if not isinstance(patch, dict):
+                    raise TypeError("Step must return an object")
+                result = {**state, **patch}
+                trial_results = patch.get("experiment_results")
+                if not isinstance(trial_results, list):
+                    view = patch.get("_view") or {}
+                    trial_results = [patch] if isinstance(view, dict) and isinstance(view.get("metrics"), dict) else []
+                trials = [trial_manifest(manifest, item, root=info.path.parent)
+                          for item in trial_results if isinstance(item, dict)]
+                finished = refresh_manifest(manifest, result, root=info.path.parent)
+                # A planned input file may legitimately be generated by an
+                # earlier step. Preserve the pre-effect capture and record the
+                # post-effect baseline for future resume checks.
+                from copy import deepcopy
+                finished["resume_configuration"] = deepcopy(manifest["inputs"]["configuration"])
+                finished["resume_configuration"]["value"]["planned_files"] = planned_config_evidence(
+                    steps, root=info.path.parent)
+                if finished["resume_configuration"] != manifest["inputs"]["configuration"]:
+                    finished["input_changes_during_effect"] = sorted(set(finished["input_changes_during_effect"]) | {"configuration"})
+                journal.append(i+1, key, encode(result), manifest=finished, trials=trials)

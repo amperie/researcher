@@ -164,6 +164,12 @@ def verify(state, profile, path, expected_stage=None):
                     or ("route" in report and (not isinstance(route, str)
                         or (route not in ("$next", "$end") and not _STAGE.fullmatch(route))))):
                 raise ValueError(f"Invalid checkpoint extension execution report: {path}")
+    if "reproducibility_manifest" in state:
+        from researcher.reproducibility import validate_manifest
+        validate_manifest(state["reproducibility_manifest"])
+    if "trial_reproducibility" in state:
+        from core.graph.reproducibility import validate_trial_ledger
+        validate_trial_ledger(state["trial_reproducibility"], state.get("experiment_results") or [])
     if state.get("checkpoint_checksum") != _checksum(state):
         raise ValueError(f"Checkpoint checksum mismatch: {path}")
     file = Path(path)

@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Researcher reproducibility evidence version 1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "scope",
+    "inputs",
+    "resume",
+    "evidence_complete",
+    "incomplete_fields"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "enum": [
+        "campaign_step",
+        "graph_run",
+        "trial"
+      ]
+    },
+    "inputs": {
+      "type": "object",
+      "required": [
+        "configuration",
+        "repository",
+        "providers",
+        "implementation",
+        "dataset",
+        "model",
+        "protocol",
+        "seeds",
+        "environment",
+        "worker",
+        "artifacts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "configuration": {
+          "$ref": "#/$defs/evidence"
+        },
+        "repository": {
+          "$ref": "#/$defs/evidence"
+        },
+        "providers": {
+          "$ref": "#/$defs/evidence"
+        },
+        "implementation": {
+          "$ref": "#/$defs/evidence"
+        },
+        "dataset": {
+          "$ref": "#/$defs/evidence"
+        },
+        "model": {
+          "$ref": "#/$defs/evidence"
+        },
+        "protocol": {
+          "$ref": "#/$defs/evidence"
+        },
+        "seeds": {
+          "$ref": "#/$defs/evidence"
+        },
+        "environment": {
+          "$ref": "#/$defs/evidence"
+        },
+        "worker": {
+          "$ref": "#/$defs/evidence"
+        },
+        "artifacts": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "resume_inputs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/evidence"
+      }
+    },
+    "input_changes_during_effect": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "resume": {
+      "type": "object",
+      "required": [
+        "classification",
+        "changed_fields",
+        "unavailable_fields"
+      ],
+      "properties": {
+        "classification": {
+          "enum": [
+            "new",
+            "exact",
+            "incomplete",
+            "legacy_incomplete",
+            "intentional_variation"
+          ]
+        },
+        "changed_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unavailable_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "evidence_complete": {
+      "type": "boolean"
+    },
+    "incomplete_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer"
+        ]
+      }
+    },
+    "output_artifacts": {
+      "$ref": "#/$defs/evidence"
+    },
+    "observed_on_resume": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/evidence"
+      }
+    },
+    "resume_configuration": {
+      "$ref": "#/$defs/evidence"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "known",
+            "declared",
+            "unknown"
+          ]
+        },
+        "value": {},
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "unknown"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          },
+          "else": {
+            "required": [
+              "value"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

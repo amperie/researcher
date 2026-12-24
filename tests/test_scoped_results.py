@@ -132,3 +132,28 @@ def test_pre_store_memory_not_final_and_explicit_archive_identity():
              ("test", "proposal_name", "p"): {"a": 1}}
     assert lookup(index, "test", {"experiment_id": "shared", "proposal_name": "p"}) is None
     assert lookup(index, "test", {"checkpoint_run_id": "missing", "proposal_name": "p"}) is None
+
+
+@pytest.mark.parametrize("kind", ["mongo", "local"])
+def test_pre_manifest_accepted_result_resumes_without_identity_change(db, tmp_path, monkeypatch, kind):
+    prof = profile(tmp_path if kind == "local" else None)
+    publish = Mock(return_value="tracked")
+    monkeypatch.setattr(TrackingStore, "publish", publish)
+    monkeypatch.setattr("core.graph.nodes.store_results.MemoryService.for_profile", lambda _: Mock())
+    state = sample()
+    first = store_results_node(state, prof)
+    accepted = first["experiment_results"][0]
+    key = accepted["canonical_record_id"]
+    # Phase5 accepted trial had no capture. Phase6 observes a legacy artifact;
+    # that observation must not overwrite the historical execution record.
+    from researcher.reproducibility import capture_manifest
+    trial = capture_manifest(scope="trial", config={}, root=tmp_path, providers={})
+    resumed = {**sample(revision="new"), "trial_reproducibility":[
+        {"index":0,"identity_hash":"identity","observation_hash":"observation","manifest":trial}]}
+    second = store_results_node(resumed, prof)
+    assert second["stored_result_ids"] == ["same"]
+    assert second["experiment_results"][0]["canonical_record_id"] == key
+    store = LocalExperimentStore(prof,tmp_path) if kind == "local" else ExperimentStore(prof)
+    saved = store.inspect(key) if kind == "local" else store.get(key)
+    assert "framework_reproducibility" not in saved
+    assert publish.call_count == 1

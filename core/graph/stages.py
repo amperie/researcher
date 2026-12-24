@@ -14,7 +14,7 @@ from core.graph.state import ResearchState
 _ID = re.compile(r"[a-z][a-z0-9_]*\Z")
 _RESERVED = {"checkpoint_run_id", "checkpoint_parent_run_id", "checkpoint_origin_run_id",
              "checkpoint_stage_attempt_id", "pipeline_outcome", "extensions", "extension_metadata",
-             "completed_stages", "resume_completed_stages", "stage_visits"}
+             "completed_stages", "resume_completed_stages", "stage_visits", "reproducibility_manifest", "trial_reproducibility"}
 _JSON_TYPES = {"object": (dict,), "array": (list,), "string": (str,), "integer": (int,),
                "number": (int, float), "boolean": (bool,), "null": (type(None),)}
 _MAX_ATTEMPTS = 5

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from uuid import uuid4
+from researcher.events import span, emit
 from typing import Any
 
 from core.memory.defaults import default_memory_projection
@@ -215,6 +217,13 @@ class ProjectionCoordinator:
 
     def _apply(self, doc: dict[str, Any], *,
                targets: tuple[str, ...] = ("vector", "graph")) -> None:
+        with span("memory.project", call_id=uuid4().hex) as operation:
+            statuses = self._apply_effects(doc, targets=targets)
+            operation.complete("completed" if not any(status in ("pending", "deferred") for status in statuses) else "pending",
+                               pending_projections=sum(status in ("pending", "deferred") for status in statuses))
+
+    def _apply_effects(self, doc: dict[str, Any], *,
+                       targets: tuple[str, ...]) -> list[str]:
         """Apply only selected pending effects; prepare graph payload durably."""
         record = public_record(doc)
         intent = self.journal.read_intent(doc)
@@ -296,4 +305,8 @@ class ProjectionCoordinator:
         if failures:
             # Preserve the established failure signal, after independent
             # projection targets have had their chance to complete.
+            emit("memory.projection_summary", "failed", counts={
+                "failed_projections": len(failures),
+                "pending_projections": sum(t["status"] in ("pending", "deferred") for t in intent["targets"].values())})
             raise failures[0]
+        return [t["status"] for t in intent["targets"].values()]

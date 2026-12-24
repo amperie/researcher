@@ -81,7 +81,7 @@ def run_pipeline_graph(
         from core.plugins.loader import load_adapter
         begin_loop = load_adapter(profile).begin_loop
         owned_fields = ("checkpoint_run_id", "checkpoint_origin_run_id", "resume_completed_stages", "completed_stages",
-                        "pipeline_outcome", "extensions", "extension_metadata", "stage_visits")
+                        "pipeline_outcome", "extensions", "extension_metadata", "stage_visits", "reproducibility_manifest", "trial_reproducibility")
         owned = {k:deepcopy(initial_state[k]) for k in owned_fields if k in initial_state}
         initial_state = begin_loop(profile, initial_state)
         for k in owned_fields:
@@ -114,7 +114,8 @@ def run_pipeline_graph(
         if profile.get("scientific_research"):
             save_snapshot = load_adapter(profile).save_snapshot
             callback_state = {**final_state, **{k:deepcopy(final_state[k]) for k in ("extensions","extension_metadata",
-                              "stage_visits","pipeline_outcome","completed_stages","resume_completed_stages") if k in final_state}}
+                              "stage_visits","pipeline_outcome","completed_stages","resume_completed_stages",
+                              "reproducibility_manifest","trial_reproducibility") if k in final_state}}
             if status == "completed":
                 final_state["scientific_state"] = save_snapshot(profile, callback_state, "loop_complete", terminal=True)
             else:

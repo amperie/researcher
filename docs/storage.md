@@ -88,3 +88,49 @@ The legacy filesystem/S3 URI, artifact ID and object key remain unchanged on suc
 `ArtifactStore.resolve(ref_or_id)` returns an additive view; canonical registry wins, verified pending local spool can supply local evidence, and an offline registry can fall back to a completed receipt labeled `spool_receipt`. A receipt is prior delivery evidence, not current byte availability. Cached legacy URIs are not silently offered as current if registry evidence is missing; historical refs are left untouched. `ArtifactStore.verify(ref_or_id)` explicitly hashes observed bytes (actual streamed S3 object, never ETag); status `verified`, `pending` (local bytes verified, remote delivery not established), `corrupt`, `missing`, or `unverified`. Missing legacy expected hashes remain unverified; verification never fabricates them. A backend/config destination change is unverified. Explorer artifact lookups resolve canonical metadata by artifact ID and preserve profile isolation.
 
 Orphan maintenance now protects pending spool intents/keys, memory references, canonical scoped and legacy result references (local SQLite/JSONL or Mongo), and standard profile checkpoint/history snapshots, including nested artifact IDs. Invalid or unavailable authoritative scans disable destructive cleanup; metadata delete failure prevents deleting its blob. Explicit deletion fences completed spool receipts with retained local tombstones. Untracked keys remain diagnostic, not delete targets. Stop all writers and flushers for the affected profile before scanning and deleting; the scan/delete operation is not an atomic cross-backend transaction. Arbitrary user-exported/custom-provider references outside configured canonical storage and standard checkpoints cannot be inferred; keep those IDs referenced in canonical data or exclude them from cleanup. No production cleanup was run during verification.
+### Workspace history cache and optional cursor
+
+The default `GET /workspace/runs` and `?live=true` wire formats, IDs,
+provider dispatch and legacy row order are unchanged. Optional
+`GET /workspace/runs?limit=100` returns `runs`, `alerts`, and
+`next_cursor` (null when exhausted). Pass the opaque cursor with the same
+live mode on the next request. The limit must be 1–500; malformed or
+cross-mode cursors and cursors without a limit return HTTP 422. Optional
+pages sort descending by the existing `last` string and ID, with row content
+and occurrence tie-breaks. Provider dates are not normalized, so chronological
+ordering assumes their usual comparable ISO timestamps. Cursor pages are a
+live keyset view, not a consistent snapshot across requests: changes to
+rows or identical duplicate occurrences can affect later pages. They page
+the current legacy feed (including its existing execution queue cap), not
+an unlimited database/provider result. All source rows are still gathered
+and sorted before paging. No UI change is required.
+
+The process-local history index caches at most 12,000 entries / 64 MiB
+of raw JSON input (actual Python heap overhead can be larger). Each query
+still enumerates current profile history files and checks device, inode,
+size, mtime_ns and ctime_ns. Stable unchanged files avoid parsing; files
+changed during read get one bounded retry; stable malformed files are
+negatively cached, transient I/O failures are not. Deleted files are
+evicted and caller-owned copies cannot mutate the cache. The files remain
+authoritative; there is no migration, background writer, or persistent
+index. Large files beyond the cache budget remain readable but are not
+retained. Oversized working sets may see eviction and repeated parses.
+Cold scans cost extra metadata checks; warm repeated scans gain the most.
+Process-local caches are independent, and filesystem metadata must reflect
+ordinary file changes.
+
+Measured with disposable 3,000 history JSON files / 500 distinct families,
+five alternating old/new reads of the same fixture in one process (all
+grouped results asserted equal; baseline commit 67b1433). Legacy versus
+indexed: 15,000 vs 3,000 JSON parses; median 194.53 vs 47.76 ms, warm
+median 196.27 vs 47.60 ms, cold 194.53 vs 250.03 ms. Local timings are
+workload/host dependent; this is not production latency or a whole-API
+benchmark. No live storage or provider was accessed.
+
+A later repeated measurement after the final validation/tie-break change:
+legacy median 229.85 ms, indexed 49.81 ms; warm 172.51 vs 48.31 ms;
+cold 247.01 vs 298.06 ms; parse counts unchanged. To reproduce an indexed
+measurement, run `python -m tools.benchmark_history` in the repository root.
+Use the same script on a separate baseline checkout for a local comparison.
+The script uses temporary fixture files only, disables runtime remapping for
+the benchmark, and asserts all query results are complete and equal.

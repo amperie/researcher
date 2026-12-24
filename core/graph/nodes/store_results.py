@@ -58,7 +58,9 @@ def store_results_node(state: ResearchState, profile: dict) -> dict:
     normalized_results: list[dict] = []
     accepted_results: list[dict] = []
 
-    for raw_result in experiment_results:
+    trial_manifests = {item["index"]: item["manifest"] for item in state.get("trial_reproducibility") or []
+                       if isinstance(item, dict) and "index" in item and "manifest" in item}
+    for trial_index, raw_result in enumerate(experiment_results):
         result = dict(raw_result or {})
         normalized_results.append(result)
         proposal_name = str(result.get("proposal_name", "unknown") or "unknown")
@@ -106,6 +108,7 @@ def store_results_node(state: ResearchState, profile: dict) -> dict:
             "missing_evidence": result.get("missing_evidence", []),
             "provenance": result.get("provenance", {}),
             **({"reproducibility": result["reproducibility"]} if "reproducibility" in result else {}),
+            **({"framework_reproducibility": trial_manifests[trial_index]} if trial_index in trial_manifests else {}),
             "mode": result.get("mode"),
             "dataset": result.get("dataset"),
             "artifact_records": result.get("artifact_records", []),

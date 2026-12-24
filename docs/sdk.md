@@ -46,3 +46,49 @@ Installed `researcher/schemas/{provider,campaign,request,response,experiment-res
 For framework extension work, use [providers](providers.md) for protocol and hook details. Create a minimal manifest with only required methods, write one offline fixture, run strict preflight, then run a complete campaign twice to prove resume and compatibility. The `recovery_policy: "reconcile"` field is recommended for new providers. Never assume successful preflight means a remote host, executable, dataset or model is ready; perform a separate cheap provider readiness check. The checkout graph supports [profile-scoped custom stages](providers.md#profile-scoped-custom-graph-stages-opt-in); arbitrary UI components remain deferred. Use the existing Explorer presentation contract.
 
 The optional queue SDK also exposes `job.observe()`, a `JobObservation` from `researcher.execution.lifecycle`. Its normalized enum states are queued, blocked, running, cancelling, succeeded, failed, cancelled and unknown; `raw_status` retains the underlying status, and `reason` retains available failure/dependency text. This is additive: `job.state` and `job.status()` keep existing values and fields. The graph task runner uses the same observation model but continues to read its historic `status` field rather than domain-provided `state`. Normalized observation does not imply that every handle supports controls. The queue and graph runner adapters share the capability-aware submit/observe/report/cancel/recover interface; recover reattaches rather than replays. The queue exposes explicit resume for operator-approved replay. Legacy unverifiable handles remain observational, and an inline synchronous call has no independently controllable in-flight handle. Do not infer that an observation of unknown means it is safe to submit another job.
+
+## Correlation and structured events
+
+The dependency-free SDK emits additive version-1 JSON records on the
+`researcher.events` Python logger. The CLI can opt into JSON lines on stderr
+with `RESEARCHER_EVENTS=1 python -m researcher examples/mae.json --db TEMP.db`.
+Stdout continues to contain the final result, and the v1 provider request,
+response and journal state shapes remain unchanged.
+
+Event fields: `event_version`, `operation`, `status`, UTC `timestamp`, optional
+`duration_ms`, `error_type`, and the available correlation identifiers
+`campaign_id`, `run_id`, `trial_id`, `stage`, `attempt_id`, `call_id`, `worker_id`.
+Measurements are optional numeric observations such as input/output/total
+tokens, worker free/total MiB, utilization percentage, attempts, and
+pending/failed projections. Absent measurements are unknown, not zero.
+Start/end/error records share the operation's correlation IDs; statuses
+such as partial, retrying or unknown do not assert scientific success.
+
+Provider subprocesses and queue commands receive the available IDs as
+`RESEARCHER_CAMPAIGN_ID`, `RESEARCHER_RUN_ID`, `RESEARCHER_TRIAL_ID`,
+`RESEARCHER_STAGE`, `RESEARCHER_ATTEMPT_ID`, `RESEARCHER_CALL_ID`,
+`RESEARCHER_WORKER_ID`. Read them when present; they are observational,
+not authorization or an idempotency substitute. Do not require them in a
+v1 plugin. Remote provider accounting is unknown unless the provider
+explicitly reports measurements (e.g. result.usage with nonnegative numeric
+input_tokens/output_tokens/total_tokens). Existing provider stdout remains a
+single response JSON document and diagnostics belong on stderr. Event
+records do not serialize requests, resolved configs, credentials, or raw
+exception messages. Application logs and durable queue/history/evidence
+remain distinct; event logging does not guarantee delivery or remote worker
+execution. SDK applications can subscribe with a standard logging handler
+and use the structured `LogRecord.researcher_event` attribute.
+
+See [tested Python environment](../constraints/README.md) for clean installs.
+
+### Versioned reproducibility evidence
+
+The dependency-free SDK exposes `schema("reproducibility-v1")`, `validate_manifest(manifest)`, `configuration_digest(config)`, `ReproducibilityMismatch`, and `journal_reproducibility(db)`. The last returns attempt rows (step, attempt_id, status, manifest, and per-result trial manifests with trial_index). Existing `run(campaign, db, *, limit=...)`, provider stdin/stdout v1 envelopes, returned campaign state and legacy evidence rows remain unchanged.
+
+A manifest records v1 scope (campaign_step, graph_run, trial), separate run/attempt/step/trial correlation, redacted resolved configuration digest, Git commit and dirty state when locally available, provider manifest/declared version and explicit accessible controller entrypoint hashes, implementation code and actual script file hashes separately, dataset/model input references, evaluation protocol digest, declared seeds, cached observed controller dependency versions, Python/platform and CPU count, available lockfile/tested constraints hashes (a constraints file is not a lock/container lock), explicitly declared container/worker information and output artifact checksum declarations/local observations. Unknown information includes a reason. Remote worker source/hardware and declarations are not independently verified. A dirty Git tree is incomplete evidence; the commit and dirty flag do not hash every changed file. Local file hashing is bounded (64 MiB per reference, 32 explicit references/planned steps), checks file identity/metadata before and after reading, and never retrieves remote files. Unknown references, malformed URIs, absent source or oversized files remain unknown. Configuration values are not written to the manifest; common secret keys and URL userinfo/query values are excluded from the digest. It is intentionally not a full secret detector, and secret changes do not count as reproducibility input differences. Controller dependency metadata is cached per process; remote environment remains separately declared/unknown.
+
+Input evidence is immutable around a provider effect; separate post-effect `resume_inputs`, `resume_configuration`, and `output_artifacts` observations establish the next resume baseline and identify inputs changed/produced during execution. A prior step may legitimately create a file consumed by a later planned step; the committed post-step observation is the next baseline, while unapproved changes between calls are detected. Per-step configured seeds are recorded; different planned sequential seeds are not an input mismatch, since the campaign digest already binds the plan. Dirty source, absent metadata, declarations and unknown remote worker data keep evidence incomplete rather than claim exact reproduction.
+
+Campaign and graph profile opt-in field `reproducibility_policy: "strict"` rejects known changed or formerly known unavailable inputs before the next provider/stage effect. Default `"annotate"` records intentional variation/incomplete evidence while retaining legacy behavior. SDK campaign key rules remain unchanged (changed campaign/provider manifest config already rejected by v1). For intentional strict variation, use a fresh journal/run instead of relabeling existing evidence. Older journals lack historic manifests; later captures explicitly label legacy_incomplete. SDK records an attempt manifest under the existing fenced reservation before provider execution and atomically commits completed manifest and any trial manifests with the v1 evidence row. Failure/unknown/in-progress attempts remain inspectable; recovery rules are still those of the existing journal, not automatic replay. Historical reads return no fabricated past manifest.
+
+Graph snapshots carry a protected `reproducibility_manifest` and parallel `trial_reproducibility` ledger: each entry is {index, identity_hash, observation_hash, manifest}. Provider experiment results and provider-owned fields remain unchanged; the separate framework ledger is bound by trial identity/index, not raw output payload mutation. Resume rechecks actual compiled invocation inputs before graph stages and scientific callback preflight; unknown/invalid manifest versions are rejected, legacy snapshots annotate incomplete. Canonical stored results can include additive `framework_reproducibility` without changing raw provider payload fingerprints or retroactively rewriting old canonical records. Known execution stages bind fresh trial evidence; later enrichments retain prior trial provenance by stable identity. Existing completed legacy trials are identified as historic input not captured; present-day observations are separate, not claimed as execution-time measurements. No UI redesign or provider contract change.

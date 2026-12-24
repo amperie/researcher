@@ -6,6 +6,7 @@ Each step is wrapped so it receives both state and the loaded profile dict.
 from __future__ import annotations
 
 from researcher.storage import FileStore
+from researcher.events import span
 from copy import deepcopy
 import functools
 import json
@@ -20,6 +21,7 @@ from core.graph.state import ResearchState
 from core.graph.metrics import failed_evidence
 from core.graph import checkpoints
 from core.graph.stages import StageRegistry
+from core.graph.reproducibility import prepare_graph_manifest, bind_stage_manifest
 from core.utils.logger import get_logger
 from core.utils import terminal_progress
 
@@ -42,10 +44,23 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None, *, cus
         terminal_progress.start_stage(step_name)
         protected_keys = ("checkpoint_run_id", "checkpoint_parent_run_id", "checkpoint_origin_run_id", "checkpoint_stage_attempt_id",
                           "completed_stages", "resume_completed_stages", "pipeline_outcome", "extensions",
-                          "extension_metadata", "stage_visits")
+                          "extension_metadata", "stage_visits", "reproducibility_manifest", "trial_reproducibility")
         protected = {k:deepcopy(state[k]) for k in protected_keys if k in state}
         try:
-            return execute(state)
+            attempt_id = uuid4().hex
+            trial = state.get("trial_context") or {}
+            with span("graph.stage", campaign_id=state.get("campaign_id") or state.get("root_run_family_id"),
+                      run_id=state.get("checkpoint_run_id"), stage=step_name,
+                      trial_id=trial.get("id") if isinstance(trial, dict) else None, attempt_id=attempt_id) as operation:
+                delta = execute(state, attempt_id)
+                outcome = delta.get("pipeline_outcome", {})
+                status = outcome.get("status", "completed")
+                if outcome.get("actual_action") in ("retry", "retry_implementation"):
+                    status = "retrying"
+                elif status == "running":
+                    status = "completed"
+                operation.complete(status)
+                return delta
         except Exception as exc:
             for key in protected_keys:
                 if key in protected:
@@ -57,11 +72,12 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None, *, cus
                    step_name,state,error=type(exc).__name__)
             raise
 
-    def execute(state):
+    def execute(state, attempt_id):
         stage_label = step_name
         owned = {k: deepcopy(state[k])
                  for k in ("checkpoint_run_id", "checkpoint_parent_run_id", "checkpoint_origin_run_id",
-                           "completed_stages", "resume_completed_stages") if k in state}
+                           "completed_stages", "resume_completed_stages", "reproducibility_manifest", "trial_reproducibility") if k in state}
+        prior_ledger = deepcopy(state.get("trial_reproducibility") or [])
         prior_outcome = deepcopy(state.get("pipeline_outcome") or {})
         owned_extensions = {k: deepcopy(state[k]) for k in ("extensions", "extension_metadata") if k in state}
         visits = dict(state.get("stage_visits") or {})
@@ -75,7 +91,7 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None, *, cus
         visits[step_name] = previous_visits + 1
         owned["stage_visits"] = visits
         if owned:
-            owned["checkpoint_stage_attempt_id"] = uuid4().hex
+            owned["checkpoint_stage_attempt_id"] = attempt_id
         if not custom and profile.get("scientific_research") and state.get("scientific_state"):
             from core.plugins.loader import load_adapter
             provider = load_adapter(profile)
@@ -97,6 +113,23 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None, *, cus
         state["pipeline_outcome"] = prior_outcome
         state.update(deepcopy(owned))
         delta.update(deepcopy(owned))
+        for key in ("reproducibility_manifest", "trial_reproducibility"):
+            if key not in owned:
+                state.pop(key, None)
+                delta.pop(key, None)
+        if "reproducibility_manifest" in owned:
+            binding = bind_stage_manifest(
+                owned["reproducibility_manifest"], state, delta, previous_ledger=prior_ledger, profile=profile,
+                new_trials=("experiment_results" in delta and step_name in {"run_experiment", "execute_experiment"}),
+            )
+            delta.update(binding)
+            owned["reproducibility_manifest"] = binding["reproducibility_manifest"]
+            if "trial_reproducibility" in binding:
+                owned["trial_reproducibility"] = binding["trial_reproducibility"]
+        else:
+            for key in ("reproducibility_manifest", "trial_reproducibility"):
+                delta.pop(key, None)
+                state.pop(key, None)
         merged_state = {**state, **delta}
         route = _guard_stage_route(profile, step_name, merged_state, visits[step_name])
         if route and route["actual_action"] == "stop" and route["recommended_action"] != "stop":
@@ -130,7 +163,8 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None, *, cus
             from core.plugins.loader import load_adapter
             save_snapshot = load_adapter(profile).save_snapshot
             callback_state = {**merged_state, **{k: deepcopy(merged_state[k]) for k in
-                              ("extensions", "extension_metadata", "stage_visits", "completed_stages", "pipeline_outcome")
+                              ("extensions", "extension_metadata", "stage_visits", "completed_stages", "pipeline_outcome",
+                               "reproducibility_manifest", "trial_reproducibility")
                               if k in merged_state}}
             delta = {**(delta or {}), "scientific_state": save_snapshot(profile, callback_state, stage_label)}
             delta.update({k: deepcopy(v) for k,v in owned.items() if k != "completed_stages"})
@@ -257,6 +291,8 @@ def build_graph(profile: dict, *, start_node: str | None = None, resume_state: d
         steps = steps[steps.index(start_node):]
     if resume_state is not None:
         registry.validate_resume(steps[0], resume_state)
+        # Compatibility validation precedes the scientific begin_loop callback.
+        prepare_graph_manifest(profile, resume_state)
 
     log.info("builder | Assembling pipeline for profile=%r — steps=%s", profile.get("name"), steps)
 
@@ -273,6 +309,20 @@ def build_graph(profile: dict, *, start_node: str | None = None, resume_state: d
     def begin_run(state):
         registry.validate_resume(steps[0], state)
         update = checkpoints.begin(state)
+        # Recheck the actual invocation, even if the compiled graph was
+        # preflighted with a different state (or begin_loop changed inputs).
+        manifest = prepare_graph_manifest(profile, state)
+        manifest["identity"] = {"run_id": update["checkpoint_run_id"],
+                                "origin_run_id": update["checkpoint_origin_run_id"],
+                                "parent_run_id": update["checkpoint_parent_run_id"]}
+        # Only verified prior graph manifests are used for existing trial
+        # provenance. Legacy/incomplete records receive explicit new metadata.
+        previous = (state.get("trial_reproducibility") or []) if state.get("reproducibility_manifest") and state.get("checkpoint_schema") == 1 else []
+        update.update(bind_stage_manifest(
+            manifest, state, {}, previous_ledger=previous, profile=profile,
+            legacy_trials=bool(state.get("checkpoint_run_id") or state.get("checkpoint_schema") or state.get("checkpoint_stage"))
+                          and not previous,
+        ))
         if registry.definitions:
             _write_state_snapshot(str(profile.get("name") or state.get("profile_name") or "default"),
                                   "run_start", {**state, **update})

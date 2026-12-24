@@ -18,3 +18,10 @@ This describes the implementation, not the proposed future architecture.
 5. If a capability is missing, request an additive framework contract instead of bypassing a boundary. Do not pretend unimplemented backend or UI capabilities exist.
 
 See [phase records](refactor/) for implementation and validation status, and [compatibility notes](compatibility.md) for behavior differences and deployment constraints.
+
+- **Observability:** `researcher/events.py` owns a dependency-free scoped
+  correlation context and structured event logger. CLI and graph stages,
+  provider calls, local/detached worker environment, queue stages, LLM
+  accounting and projection delivery contribute observational events while
+  canonical state, worker leases and provider protocol remain separate.
+  Remote measurements are unknown unless actually supplied by the worker.

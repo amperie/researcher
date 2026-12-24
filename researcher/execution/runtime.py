@@ -1,6 +1,7 @@
 """One scheduler per controller. Worker slots are GPU UUIDs and a publication slot."""
 from concurrent.futures import ThreadPoolExecutor
 from researcher.storage import FileStore
+from researcher.events import span, environment
 from pathlib import Path
 import base64
 import json
@@ -88,6 +89,14 @@ class Scheduler:
             self.stop.wait(getattr(self.adapter,'interval',12))
 
     def execute(self,j,host,info):
+        with span("queue.stage", campaign_id=j["request"].get("campaign_id"),
+                  run_id=j["id"], stage=j["stage"], attempt_id=j.get("lease"),
+                  worker_id=j.get("worker")) as operation:
+            status = self._execute(j,host,info)
+            operation.complete(status, attempts=j.get("attempts",0),
+                **{target: info[key] for key,target in (("free","worker_free_mib"), ("total","worker_total_mib"), ("utilization","worker_utilization_pct")) if key in info})
+
+    def _execute(self,j,host,info):
         worker=j['worker']
         config=self.hosts.get(host,{})
         stage=j['stage']
@@ -98,8 +107,7 @@ class Scheduler:
         try:
             path.mkdir(exist_ok=True)
             command=dict(self.adapter.command(j,info))
-            if j['request'].get('campaign_id'):
-                command['env']={**command.get('env',{}),'RESEARCHER_CAMPAIGN_ID':j['request']['campaign_id']}
+            command['env']={**command.get('env',{}),**environment()}
             args=[sys.executable,'-u',str(GUARD)]
             if 'ssh' in config:
                 code=base64.b64encode(FileStore.binary(GUARD)).decode()
@@ -172,5 +180,16 @@ class Scheduler:
             message=type(exc).__name__
         finally:
             if not self.stop.is_set():
-                self.q.finish(j,ok,message,result,busy=busy,uncertain=uncertain)
+                final=self.q.finish(j,ok,message,result,busy=busy,uncertain=uncertain)
+                if final.get("recovery_required"):
+                    status = "unknown"
+                elif final["state"] in ("cancelled", "failed"):
+                    status = final["state"]
+                elif ok:
+                    status = "completed"
+                else:
+                    status = "blocked" if busy else "retrying" if final["state"] == "queued" else final["state"]
+            else:
+                status = "interrupted"
             self.q.heartbeat(worker,dict(**info,job=None))
+        return status

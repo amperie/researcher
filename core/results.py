@@ -19,7 +19,8 @@ from configs.config import get_config
 
 def _source_hash(doc, profile):
     excluded = {"inserted_at", "mlflow_run_id", "checkpoint_run_id",
-                "tracking_projection", "tracking_target", "record_id", "_id", "source_hash"}
+                "tracking_projection", "tracking_target", "record_id", "_id", "source_hash",
+                "framework_reproducibility"}
     evidence = {**{k: v for k, v in doc.items() if k not in excluded}, "profile": profile}
     return sha256(dumps(evidence, sort_keys=True).encode()).hexdigest()
 

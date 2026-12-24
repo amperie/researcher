@@ -54,6 +54,12 @@
         },
         "additionalProperties": true
       }
+    },
+    "reproducibility_policy": {
+      "enum": [
+        "annotate",
+        "strict"
+      ]
     }
   },
   "additionalProperties": true

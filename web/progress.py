@@ -3,6 +3,10 @@ from datetime import datetime,timezone
 from pathlib import Path
 from researcher.journal import CampaignJournal
 import re
+import base64
+import binascii
+import json
+import hashlib
 from subprocess import TimeoutExpired
 from fastapi import APIRouter,HTTPException
 from researcher.execution.queue import QueueReader
@@ -10,6 +14,7 @@ from researcher.execution.sdk import home, public
 from core.graph.history import safe
 from researcher.storage import FileStore, runtime_path
 from navigator.archive import identity,label,ROOT,workflow_coverage
+from web.history_index import HistoryIndex
 
 router=APIRouter(prefix='/workspace')
 
@@ -31,23 +36,38 @@ def step(title,stage,status,summary,date='',source='',state=None,groups=None,**k
                 state=state or {},groups=groups or {},**kw)
 
 
+_history_index = HistoryIndex()
+
+
+def _history_snapshot(file, item):
+    s = item["state"]
+    if (not isinstance(s, dict) or not isinstance(item.get("writes"), list)
+            or not all(isinstance(k, str) for k in item["writes"])
+            or not isinstance(item.get("stage"), str) or not isinstance(item.get("date"), str)
+            or not isinstance(s.get("trial_context") or {}, dict)
+            or not isinstance(s.get("pipeline_outcome") or {}, dict)):
+        return None
+    # These optional identity fields are used as set/dictionary keys or
+    # sorted labels by the existing projection. Skip malformed structured
+    # IDs rather than let one snapshot break every workspace request.
+    for field in ("root_run_family_id", "campaign_id", "checkpoint_run_id"):
+        if s.get(field) is not None and not isinstance(s[field], (str, int, float, bool)):
+            return None
+    trial_id = (s.get("trial_context") or {}).get("id")
+    if trial_id is not None and not isinstance(trial_id, (str, int, float, bool)):
+        return None
+    for field in ("root_research_direction", "research_direction"):
+        if s.get(field) and not isinstance(s[field], str):
+            return None
+    profile = file.parents[1].name
+    name = s.get("root_research_direction") or s.get("research_direction") or profile
+    key = "history-" + identity(profile, s.get("root_run_family_id") or s.get("campaign_id") or name)
+    return key, profile, name, item
+
+
 def history(root):
-    families={}
-    for file in sorted(FileStore.match(runtime_path(root/'dev/state'), '*/history/*.json')):
-        try:
-            item=read(file)
-            s=item['state']
-            if (not isinstance(s, dict) or not isinstance(item.get("writes"), list)
-                    or not all(isinstance(k, str) for k in item["writes"])
-                    or not isinstance(item.get("stage"), str) or not isinstance(item.get("date"), str)
-                    or not isinstance(s.get("trial_context") or {}, dict)):
-                continue
-            profile=file.parents[1].name
-            name=s.get('root_research_direction') or s.get('research_direction') or profile
-            key='history-'+identity(profile,s.get('root_run_family_id') or s.get('campaign_id') or name)
-            families.setdefault(key,[]).append((file,profile,name,item))
-        except (OSError,ValueError,KeyError,TypeError):continue
-    return families
+    """Detached snapshots for callers; edits cannot poison the cache."""
+    return _history_index.groups(runtime_path(root/'dev/state'), read=read, validate=_history_snapshot)
 
 
 def stage_outcome(item):
@@ -186,10 +206,15 @@ def devices():
 
 def history_row(key,title,profile,status,last,items):
     ids={e['state'].get(k) for *_,e in items for k in ('root_run_family_id','campaign_id')}
+    ids -= {None,''}
+    try:
+        campaign_ids = sorted(ids)
+    except TypeError:
+        campaign_ids = sorted(ids, key=str)  # Historical scalar IDs can mix types.
     loops=timeline(key,items)['loops']
     coverage=workflow_coverage(s for part in loops for s in part['steps'])
     return row(key,title,profile,status,last,'Campaign' if coverage=='full' else 'Research',
-               coverage=coverage,campaign_ids=sorted(ids-{None,''}),count=len(loops),
+               coverage=coverage,campaign_ids=campaign_ids,count=len(loops),
                trials=campaign_trials(key,loops,profile))
 
 
@@ -212,7 +237,12 @@ def provider_row(source,item):
 
 
 @router.get('/runs')
-def runs(live:bool=False):
+def runs(live:bool=False, limit:int|None=None, cursor:str|None=None):
+    if limit is not None or cursor is not None:
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise HTTPException(422, "Workspace limit must be between 1 and 500")
+        if cursor is not None:
+            _decode_cursor(cursor, live)
     rows=[];alerts=[]
     try:
         client=execution_queue()
@@ -239,7 +269,61 @@ def runs(live:bool=False):
     if not live:
         for name, path in journals().items():
             rows.append(journal_row(name,path))
-    return dict(runs=rows,alerts=alerts)
+    if limit is None and cursor is None:
+        # Legacy response including insertion order remains byte-shape compatible.
+        return dict(runs=rows,alerts=alerts)
+    return _paginate_runs(rows, alerts, live=live, limit=limit, cursor=cursor)
+
+
+def _encode_cursor(live, key):
+    return base64.urlsafe_b64encode(json.dumps([1, live, *key], separators=(",", ":")).encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor, live):
+    try:
+        if len(cursor) > 4096:
+            raise ValueError
+        payload = base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True)
+        version, cursor_live, last, key, digest, ordinal = json.loads(payload)
+        if (type(version) is not int or version != 1 or type(cursor_live) is not bool
+                or cursor_live != live or not isinstance(last, str) or not isinstance(key, str)
+                or not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+                or type(ordinal) is not int or ordinal < 0):
+            raise ValueError
+        return last, key, digest, -ordinal
+    except (ValueError, TypeError, UnicodeError, binascii.Error, RecursionError):
+        raise HTTPException(422, "Invalid workspace cursor") from None
+
+
+def _paginate_runs(rows, alerts, *, live, limit, cursor):
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise HTTPException(422, "Workspace limit must be between 1 and 500")
+    # Stable keyset order for optional pages. Use row content as a tie
+    # breaker independent of provider ordering; the ordinal preserves even
+    # identical duplicate rows. "Last" values retain their legacy strings.
+    def rank(row):
+        digest = hashlib.sha256(json.dumps(row, sort_keys=True, default=str).encode()).hexdigest()
+        return str(row.get("last", "")), str(row["id"]), digest
+    ordered = sorted(((rank(row), row) for row in rows), key=lambda pair: pair[0], reverse=True)
+    after = _decode_cursor(cursor, live) if cursor is not None else None
+    page = []
+    previous = None
+    ordinal = 0
+    for prefix, item in ordered:
+        ordinal = ordinal + 1 if prefix == previous else 0
+        previous = prefix
+        key = (*prefix, -ordinal)
+        # Descending keys, including reverse ordinal for duplicates.
+        if after is not None and key >= after:
+            continue
+        page.append((key, item))
+        if len(page) > limit:
+            break
+    next_cursor = None
+    if len(page) > limit:
+        last, key, digest, ordinal = page[limit - 1][0]
+        next_cursor = _encode_cursor(live, (last, key, digest, -ordinal))
+    return dict(runs=[item for _, item in page[:limit]], alerts=alerts, next_cursor=next_cursor)
 
 
 @router.get('/runs/{key}')

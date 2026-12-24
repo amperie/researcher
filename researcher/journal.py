@@ -48,6 +48,8 @@ class CampaignJournal:
                 db.execute("CREATE TABLE IF NOT EXISTS evidence (step INTEGER PRIMARY KEY, campaign TEXT, state TEXT)")
                 db.execute("CREATE TABLE IF NOT EXISTS journal_contract (id INTEGER PRIMARY KEY CHECK(id=1), campaign TEXT NOT NULL, version INTEGER NOT NULL)")
                 db.execute("CREATE TABLE IF NOT EXISTS reservation (id INTEGER PRIMARY KEY CHECK(id=1), step INTEGER NOT NULL, campaign TEXT NOT NULL, token TEXT NOT NULL, expires REAL NOT NULL)")
+                db.execute("CREATE TABLE IF NOT EXISTS reproducibility (attempt TEXT PRIMARY KEY, step INTEGER NOT NULL, campaign TEXT NOT NULL, status TEXT NOT NULL, manifest TEXT NOT NULL)")
+                db.execute("CREATE TABLE IF NOT EXISTS reproducibility_trials (attempt TEXT NOT NULL, trial_index INTEGER NOT NULL, manifest TEXT NOT NULL, PRIMARY KEY(attempt,trial_index))")
             writer = JournalWriter(db, self.path)
             try:
                 yield writer
@@ -74,6 +76,27 @@ class CampaignJournal:
                 step, campaign, expires, token = reservation
                 pending = dict(step=step, campaign=campaign, expires=expires, expired=expires <= time.time(), reservation_id=token)
             return (row[0], json.loads(row[1]), pending) if row else (0, None, pending)
+
+    def reproducibility(self):
+        """Read versioned attempt manifests; historical journals return an empty list."""
+        try:
+            rows = self._read("SELECT step,attempt,status,manifest FROM reproducibility ORDER BY rowid")
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return []
+            raise
+        try:
+            trials = self._read("SELECT attempt,trial_index,manifest FROM reproducibility_trials ORDER BY trial_index")
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+            trials = []
+        grouped = {}
+        for attempt, index, manifest in trials:
+            grouped.setdefault(attempt, []).append({"trial_index": index, "manifest": json.loads(manifest)})
+        return [{"step": step, "attempt_id": attempt, "status": status, "manifest": json.loads(manifest),
+                 "trials": grouped.get(attempt, [])}
+                for step, attempt, status, manifest in rows]
 
     def pending(self):
         """Inspect a reservation without creating or changing a journal."""
@@ -170,6 +193,32 @@ class JournalWriter:
                 raise CampaignBusy(f"Campaign step {held[0]} is already in progress; retry later")
             time.sleep(.05)
 
+    @property
+    def reservation_id(self):
+        return self._token
+
+    def record_manifest(self, step, campaign, manifest, *, policy="annotate"):
+        """Fence compatibility comparison and persist input evidence before effects."""
+        from .reproducibility import resume_manifest
+        with _transaction(self._db):
+            matched = self._db.execute(
+                "SELECT 1 FROM reservation WHERE token=? AND step=? AND campaign=? AND expires>?",
+                (self._token, step, campaign, time.time())).fetchone()
+            if not matched:
+                raise CampaignRecoveryRequired("Step reservation changed before reproducibility preflight")
+            row = self._db.execute(
+                "SELECT step,manifest FROM reproducibility WHERE campaign=? ORDER BY rowid DESC LIMIT 1",
+                (campaign,)).fetchone()
+            fields = ("configuration", "repository", "providers", "environment", "protocol",
+                      "implementation", "dataset", "model")
+            if row and row[0] == step:
+                fields += ("seeds",)
+            manifest = resume_manifest(manifest, json.loads(row[1]) if row else None,
+                                       policy=policy, fields=fields, legacy=step > 1 and row is None)
+            self._db.execute("INSERT INTO reproducibility VALUES (?,?,?,?,?)",
+                             (self._token, step, campaign, "running", json.dumps(manifest, sort_keys=True)))
+        return manifest
+
     def _start_heartbeat(self, token):
         stop = self._stop = threading.Event()
         def heartbeat():
@@ -192,7 +241,7 @@ class JournalWriter:
             self._thread.join()
             self._stop = self._thread = None
 
-    def append(self, step, key, encoded):
+    def append(self, step, key, encoded, *, manifest=None, trials=()):
         self.uncertain = True
         token = self._token
         with _transaction(self._db):
@@ -201,6 +250,14 @@ class JournalWriter:
             if not matched:
                 raise CampaignRecoveryRequired("Step reservation expired or changed; external result was not committed")
             self._db.execute("INSERT INTO evidence VALUES (?,?,?)", (step, key, encoded))
+            if manifest is not None:
+                changed = self._db.execute(
+                    "UPDATE reproducibility SET status='completed', manifest=? WHERE attempt=? AND step=? AND campaign=?",
+                    (json.dumps(manifest, sort_keys=True), token, step, key)).rowcount
+                if changed != 1:
+                    raise CampaignRecoveryRequired("Missing reserved reproducibility manifest")
+                self._db.executemany("INSERT INTO reproducibility_trials VALUES (?,?,?)",
+                                     ((token, index, json.dumps(item, sort_keys=True)) for index, item in enumerate(trials)))
             self._db.execute("DELETE FROM reservation WHERE token=?", (token,))
         self._stop_heartbeat()
         self._token = None
@@ -208,7 +265,10 @@ class JournalWriter:
 
     def close(self, *, release):
         self._stop_heartbeat()
-        if release and self._token is not None:
+        if self._token is not None:
             with _transaction(self._db):
-                self._db.execute("DELETE FROM reservation WHERE token=?", (self._token,))
+                self._db.execute("UPDATE reproducibility SET status=? WHERE attempt=? AND status='running'",
+                                 ("failed" if release else "unknown", self._token))
+                if release:
+                    self._db.execute("DELETE FROM reservation WHERE token=?", (self._token,))
         self._token = None

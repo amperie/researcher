@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
+from researcher.events import span
 
 import pymongo
 
@@ -284,6 +285,13 @@ class ArtifactStore:
         return _destination_identity(self.backend, self.metadata_store)
 
     def _persist(self, key, record, *, src=None, data=None):
+        with span("artifact.publish", call_id=uuid4().hex) as operation:
+            saved = self._persist_bytes(key, record, src=src, data=data)
+            pending = isinstance(saved, dict) and saved.get("upload_status") == "pending"
+            operation.complete("pending" if pending else "completed", pending_projections=int(pending))
+            return saved
+
+    def _persist_bytes(self, key, record, *, src=None, data=None):
         if self.spool is None:
             # Preserve direct-storage behavior, but ensure the hash describes
             # the exact bytes uploaded even if a source changes during copying.
@@ -306,8 +314,14 @@ class ArtifactStore:
         return delivered
 
     def flush_pending(self, *, dry_run=False, respect_backoff=False):
-        return self.spool.flush(self.backend, self.metadata_store, _artifact_location, target=self._destination(),
-                                dry_run=dry_run, respect_backoff=respect_backoff) if self.spool else []
+        with span("artifact.inspect_pending" if dry_run else "artifact.flush", call_id=uuid4().hex) as operation:
+            results = self.spool.flush(self.backend, self.metadata_store, _artifact_location, target=self._destination(),
+                                      dry_run=dry_run, respect_backoff=respect_backoff) if self.spool else []
+            if dry_run:
+                operation.complete("completed", pending_projections=len(results))
+            elif results:
+                operation.complete("partial", failed_projections=len(results))
+            return results
 
     def pending_projections(self):
         return self.spool.pending() if self.spool else []

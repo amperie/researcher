@@ -212,6 +212,7 @@ def run_campaign(config_path: str | Path, *, dry_run: bool = False) -> dict[str,
                 "best_metric_name": str((final_state.get("evaluation_summary") or {}).get("best_metric_name") or ""),
                 "best_metric_value": (final_state.get("evaluation_summary") or {}).get("best_metric_value"),
                 "errors": list(final_state.get("errors") or []),
+                "pipeline_outcome": final_state.get("pipeline_outcome") or {},
             }
             campaign_runs.append(run_summary)
             checkpoint("running")
@@ -221,8 +222,9 @@ def run_campaign(config_path: str | Path, *, dry_run: bool = False) -> dict[str,
         except Exception:
             log.exception("Could not record campaign failure")
         raise
-    checkpoint("completed")
-    return {**campaign_summary, "runs": campaign_runs}
+    status = "completed" if all(r["pipeline_outcome"].get("status", "completed") == "completed" for r in campaign_runs) else "partial"
+    checkpoint(status)
+    return {**campaign_summary, "runs": campaign_runs, "status": status}
 
 
 def _resolve_campaign_base(profile: dict[str, Any], cfg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:

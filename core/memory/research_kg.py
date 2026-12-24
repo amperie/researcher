@@ -10,6 +10,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from core.llm.factory import get_llm
+from core.graph.metrics import MetricPolicy, finite_number
 from core.memory.fingerprints import fingerprint_json
 from core.memory.models import CanonicalizationResult, MemoryRecord, ResearchKGNode, ResearchKGRelation, ResearchKGUpdate
 from core.plugins.loader import adapter_has, load_adapter
@@ -411,7 +412,7 @@ def _build_from_experiment_result(
         "metric_value": primary_metric_value,
         "metrics": metrics,
         "confidence": _evidence_confidence(metadata, metrics, profile),
-        "direction": "positive" if primary_metric_value >= _primary_threshold(profile, metadata) else "mixed",
+        "direction": "positive" if _supports_hypothesis(metadata, metrics, profile) else "mixed",
         "n_experiments": int(metadata.get("n_experiments") or 1),
         "provenance_record_ids": sorted(set([str(record.get("record_id") or "")] + [str(item) for item in ((record.get("lineage") or {}).get("source_record_ids") or []) if item])),
         "source_run_id": str(record.get("source_run_id") or metadata.get("mlflow_run_id") or ""),
@@ -431,7 +432,7 @@ def _build_from_experiment_result(
         relations.append(_kg_relation(relations_cfg["hypothesis_tested_by"], hypothesis_node["canonical_id"], evidence_node["canonical_id"]))
         if _supports_hypothesis(metadata, metrics, profile):
             relations.append(_kg_relation(relations_cfg["hypothesis_supported_by"], hypothesis_node["canonical_id"], evidence_node["canonical_id"]))
-        else:
+        elif _hypothesis_status(metadata, metrics, profile) == "contradicted":
             relations.append(_kg_relation(relations_cfg["hypothesis_contradicted_by"], hypothesis_node["canonical_id"], evidence_node["canonical_id"]))
     if method_node:
         relations.append(_kg_relation(relations_cfg["evidence_method"], evidence_node["canonical_id"], method_node["canonical_id"]))
@@ -443,7 +444,7 @@ def _build_from_experiment_result(
     metric_name = primary_metric_name
     metric_node = None
     if metric_name:
-        metric_props = {"metric_name": metric_name, "direction": _metric_direction(metric_name, kg_cfg)}
+        metric_props = {"metric_name": metric_name, "direction": _metric_direction(metric_name, kg_cfg, profile.get("evaluation") or {})}
         metric_canonical = canonicalize_concept(
             node_type="Metric",
             raw_name=metric_name,
@@ -899,7 +900,10 @@ def _metric_bands_from_profile(profile: dict[str, Any]) -> list[dict[str, Any]]:
     bands: list[dict[str, Any]] = []
     if primary_metric and primary_metric in thresholds:
         base = float(thresholds[primary_metric])
-        if _metric_direction(primary_metric, kg_cfg) == "lower_is_better":
+        direction = _metric_direction(primary_metric, kg_cfg, evaluation)
+        if direction == "target":
+            return []  # A target objective needs an explicitly configured band.
+        if direction == "lower_is_better":
             return [dict(metric_name=primary_metric, operator="<=", threshold=base,
                          display_name=f"{primary_metric} <= {base}", band_key=f"{primary_metric}_lte_{base}")]
         for threshold in sorted({base, max(base, 0.9), max(base, 0.95)}):
@@ -913,8 +917,8 @@ def _metric_bands_from_profile(profile: dict[str, Any]) -> list[dict[str, Any]]:
     return bands
 
 
-def _metric_bands_for_value(metric_name: str, value: float, kg_cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    if not metric_name or math.isnan(value):
+def _metric_bands_for_value(metric_name: str, value: float | None, kg_cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    if not metric_name or value is None or not math.isfinite(value):
         return []
     matched: list[dict[str, Any]] = []
     for band in (kg_cfg.get("metric_bands") or []):
@@ -942,12 +946,9 @@ def _primary_metric_name(profile: dict[str, Any], metrics: dict[str, Any], metad
     return ""
 
 
-def _primary_metric_value(profile: dict[str, Any], metrics: dict[str, Any], metadata: dict[str, Any]) -> float:
+def _primary_metric_value(profile: dict[str, Any], metrics: dict[str, Any], metadata: dict[str, Any]) -> float | None:
     metric_name = _primary_metric_name(profile, metrics, metadata)
-    try:
-        return float(metrics.get(metric_name, metadata.get(metric_name, 0.0)) or 0.0)
-    except (TypeError, ValueError):
-        return 0.0
+    return finite_number(metrics.get(metric_name, metadata.get(metric_name)), legacy=True)
 
 
 def _primary_threshold(profile: dict[str, Any], metadata: dict[str, Any]) -> float:
@@ -964,25 +965,33 @@ def _supports_hypothesis(metadata: dict[str, Any], metrics: dict[str, Any], prof
     if isinstance(metadata.get("hypothesis_supported"), bool):
         return bool(metadata.get("hypothesis_supported"))
     name = _primary_metric_name(profile, metrics, metadata)
-    try:
-        value = float(metrics.get(name, metadata.get(name)))
-    except (TypeError, ValueError):
-        return False
-    if not math.isfinite(value):
+    value = finite_number(metrics.get(name, metadata.get(name)), legacy=True)
+    if value is None:
         return False
     threshold = _primary_threshold(profile, metadata)
-    if _metric_direction(name, profile.get("knowledge_graph") or {}) == "lower_is_better":
+    evaluation = profile.get("evaluation") or {}
+    direction = _metric_direction(name, profile.get("knowledge_graph") or {}, evaluation)
+    if direction == "lower_is_better":
         return value <= threshold
+    if direction == "target":
+        policy = MetricPolicy.from_config(name, evaluation)
+        # Threshold explicitly means allowed absolute target deviation.
+        return name in (evaluation.get("thresholds") or {}) and abs(value - policy.target) <= threshold
     return value >= threshold
 
 
 def _hypothesis_status(metadata: dict[str, Any], metrics: dict[str, Any], profile: dict[str, Any]) -> str:
+    if _primary_metric_value(profile, metrics, metadata) is None and not isinstance(metadata.get("hypothesis_supported"), bool):
+        return "unverified"
     return "supported" if _supports_hypothesis(metadata, metrics, profile) else "contradicted"
 
 
-def _metric_direction(metric_name: str, kg_cfg: dict[str, Any]) -> str:
+def _metric_direction(metric_name: str, kg_cfg: dict[str, Any], evaluation=None) -> str:
     metric_cfg = dict((kg_cfg.get("metrics") or {}).get(metric_name) or {})
-    return str(metric_cfg.get("direction") or "higher_is_better")
+    if metric_cfg.get("direction"):
+        return str(metric_cfg["direction"])
+    policy = MetricPolicy.from_config(metric_name, evaluation or {})
+    return {"minimize": "lower_is_better", "maximize": "higher_is_better", "target": "target"}[policy.objective]
 
 
 def _evidence_summary(record: MemoryRecord, metrics: dict[str, Any]) -> str:
@@ -1008,6 +1017,10 @@ def _finding_text(record: MemoryRecord, metrics: dict[str, Any]) -> str:
 
 def _evidence_confidence(metadata: dict[str, Any], metrics: dict[str, Any], profile: dict[str, Any]) -> str:
     value = _primary_metric_value(profile, metrics, metadata)
+    if value is None:
+        return "unknown"
+    if _metric_direction(_primary_metric_name(profile, metrics, metadata), profile.get("knowledge_graph") or {}, profile.get("evaluation") or {}) != "higher_is_better":
+        return "unknown"  # Metric magnitude alone is not confidence.
     if value >= 0.9:
         return "high"
     if value >= 0.75:

@@ -15,6 +15,7 @@ from langgraph.graph import StateGraph, END
 from configs.config import dev_path
 from core.graph.nodes import STEP_REGISTRY
 from core.graph.state import ResearchState
+from core.graph.metrics import failed_evidence
 from core.utils.logger import get_logger
 from core.utils import terminal_progress
 
@@ -56,6 +57,9 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None) -> Cal
         else:
             delta = fn(state, profile)
         merged_state = {**state, **(delta or {})}
+        outcome = _stage_outcome(profile, step_name, merged_state, state)
+        delta = {**(delta or {}), "pipeline_outcome": outcome}
+        merged_state.update(delta)
         if profile.get("scientific_research") and merged_state.get("scientific_state"):
             # Preserve the actual completed stage before attempting remote state persistence.
             _write_state_snapshot(str(profile.get("name") or "default"), step_name, merged_state)
@@ -69,6 +73,31 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None) -> Cal
         terminal_progress.finish_stage(step_name)
         return delta
     return wrapper
+
+
+def _stage_outcome(profile, step, state, previous):
+    """Report what actually ran; a returned patch is not proof of scientific success."""
+    steps = (profile.get("pipeline") or {}).get("steps") or []
+    prior = previous.get("pipeline_outcome") or {}
+    status = "completed" if steps and step == steps[-1] else "running"
+    reason = None
+    if step == "plan_implementation" and _planning_route(state) == "stop":
+        status, reason = "stopped", state.get("planning_error") or "No executable implementation plan"
+    elif step == "implement" and (state.get("implementation_decision") or {}).get("action") == "stop":
+        status, reason = "stopped", (state.get("implementation_decision") or {}).get("reason") or "Implementation stopped"
+    elif step in ("run_experiment", "execute_experiment") and (not state.get("experiment_results") or any(failed_evidence(r) for r in state["experiment_results"])):
+        status, reason = "partial", "Experiment evidence is incomplete"
+    elif step == "validate" and (not state.get("validation_results") or any(r.get("passed") is not True for r in state["validation_results"])):
+        status, reason = "partial", "Validation not verified"
+    elif step == "check_experiment_jobs" and (not state.get("experiment_jobs") or any(j.get("status") != "succeeded" for j in state["experiment_jobs"])):
+        status, reason = "partial", "Experiment jobs not all successful"
+    elif step == "evaluate" and (not state.get("evaluation_summary") or state["evaluation_summary"].get("metric_comparison", {}).get("status") in ("no_valid_results", "incomparable")):
+        status, reason = "partial", "No comparable metric evidence"
+    elif step in {"implement", "prepare_experiment", "create_dataset", "store_results"} and not state.get({"implement":"implementations", "prepare_experiment":"experiment_artifacts", "create_dataset":"datasets", "store_results":"stored_result_ids"}[step]):
+        status, reason = "partial", "Stage returned no evidence"
+    elif state.get("errors") or prior.get("status") == "partial":
+        status, reason = "partial", prior.get("reason") or "One or more stages reported errors"
+    return {"status": status, "last_stage": step, "reason": reason}
 
 
 def _write_state_snapshot(profile_name: str, node_name: str, state: dict) -> None:

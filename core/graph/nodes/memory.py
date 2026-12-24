@@ -1,6 +1,7 @@
 """Helpers for incremental memory persistence from graph nodes."""
 from __future__ import annotations
 
+from core.graph.metrics import failed_evidence
 from core.memory import MemoryService, build_core_memory_records, dedupe_memory_records
 from core.plugins.loader import adapter_has, load_adapter
 from core.utils.logger import get_logger
@@ -15,6 +16,8 @@ def build_memory_records_for_state(profile: dict, state: dict) -> list[dict]:
         profile.get("name"),
         sorted(state.keys()),
     )
+    if "experiment_results" in state:
+        state = {**state, "experiment_results": [r for r in (state.get("experiment_results") or []) if not failed_evidence(r)]}
     if profile.get("scientific_research"):
         # Preserve incomplete attempts in Mongo scientific ledger, never index
         # them as reliable experiment evidence in semantic memory / Neo4j.

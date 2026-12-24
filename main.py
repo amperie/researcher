@@ -368,11 +368,19 @@ def run_pipeline_graph(
             final_state = graph.invoke(initial_state)
         finally:
             campaign.reset(token)
+        outcome = final_state.get("pipeline_outcome") or {}
+        actual_step = outcome.get("last_stage", final_step)
+        status = outcome.get("status", "completed")
         if profile.get("scientific_research"):
             save_snapshot = load_adapter(profile).save_snapshot
-            final_state["scientific_state"] = save_snapshot(profile, final_state, "loop_complete", terminal=True)
-        terminal_progress.finish_stage(final_step)
-        _write_state_snapshot(profile_name, final_step, final_state)
+            if status == "completed":
+                final_state["scientific_state"] = save_snapshot(profile, final_state, "loop_complete", terminal=True)
+            else:
+                # Keep the established terminal-failure callback for legacy providers.
+                # The additive outcome differentiates stopped and partial from exceptions.
+                final_state["scientific_state"] = save_snapshot(profile, final_state, "loop_failed", terminal=True, failed=True)
+        terminal_progress.finish_stage(actual_step)
+        _write_state_snapshot(profile_name, actual_step, final_state)
         return final_state
     except BaseException as exc:
         if profile.get("scientific_research") and initial_state.get("scientific_state"):
@@ -701,7 +709,11 @@ def main() -> None:
 
 def _print_results(state: dict, profile_name: str) -> None:
     print("\n" + "=" * 72)
-    print(f"PIPELINE COMPLETE  [{profile_name}]")
+    outcome = state.get("pipeline_outcome") or {}
+    status = outcome.get("status", "completed")
+    print(f"PIPELINE {'COMPLETE' if status == 'completed' else status.upper()}  [{profile_name}]")
+    if outcome.get("reason"):
+        print(outcome["reason"])
     if state.get("scientific_state"):
         print(state["scientific_state"].get("summary_markdown", ""))
     print("=" * 72)

@@ -62,6 +62,9 @@ def stage_outcome(item):
             return 'failed',failure
         if stage!='prepare_experiment':
             return 'blocked','No verified result. '+label(origin)+' failed.'
+    outcome = state.get('pipeline_outcome') or {}
+    if outcome.get('last_stage') == stage and outcome.get('status') in ('partial', 'stopped'):
+        return 'blocked', outcome.get('reason') or 'Stage not verified'
     return 'succeeded',', '.join(label(k) for k in item['writes']) or 'State saved'
 
 
@@ -93,6 +96,8 @@ def execution(j,events,*,local=True):
         done=name in j['results']
         current=j['stage']==name and not done
         status='succeeded' if done else j['state'] if current else 'pending'
+        if status == 'queued' and j.get('dependency_status') == 'blocked':
+            status = 'blocked'
         # A successful transition points at the next stage in older event records.
         logs=[]
         for event in events:
@@ -115,6 +120,7 @@ def execution(j,events,*,local=True):
                 'Collecting saved results.' if name.startswith('collect-') else
                 'Publishing results.' if name=='publish' else
                 'Waiting for the next worker update.')
+        elif current and status=='blocked':summary=j.get('blocked_reason', 'Blocked by prerequisite.')
         elif current and status=='queued':summary='Waiting for an available worker or a prerequisite.'
         elif done:summary='Stage completed. Select the verification step for scored results.' if name!='publish' else 'Results published.'
         if current and not local and j.get("progress_log"):
@@ -201,14 +207,16 @@ def runs(live:bool=False):
     try:
         client=execution_queue()
         for j in client.listing(500) if client else []:
-            rows.append(row('job-'+j['id'],label(j['request']['task']),j['host'] or 'Auto',j['state'],
+            rows.append(row('job-'+j['id'],label(j['request']['task']),j['host'] or 'Auto','blocked' if j.get('dependency_status') == 'blocked' else j['state'],
                 iso(j['updated']),'Execution',subtitle=j['request']['request_id'],campaign_id=j['request'].get('campaign_id'),requestMode=j['request'].get('mode')))
     except Exception:alerts.append('Execution queue unavailable')
     if not live:
         for key,items in history(ROOT).items():
             _,profile,title,item=items[-1]
             failed=item.get('error') or (item['state'].get('trial_context') or {}).get('failure')
-            rows.append(history_row(key,title,profile,'failed' if failed else 'recorded',item['date'],items))
+            outcome = item['state'].get('pipeline_outcome') or {}
+            status = 'failed' if failed else 'blocked' if outcome.get('status') in ('partial', 'stopped') else 'recorded'
+            rows.append(history_row(key,title,profile,status,item['date'],items))
     for source, plugin in extensions():
         try:
             data = plugin.call("explorer.runs", live=live)

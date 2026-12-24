@@ -32,13 +32,40 @@ class QueueReader:
             raise KeyError(job)
         return json.loads(row[0])
 
+    @classmethod
+    def dependency(cls, db, j):
+        parent = j['request'].get('after')
+        if not parent:
+            return {}
+        seen = {j['id']}
+        immediate = parent
+        while parent:
+            if parent in seen:
+                return dict(dependency_status='blocked', blocked_by=parent, blocked_reason='dependency cycle')
+            seen.add(parent)
+            try:
+                prerequisite = cls.read(db, parent)
+            except KeyError:
+                return dict(dependency_status='blocked', blocked_by=parent, blocked_reason='missing prerequisite')
+            state = prerequisite['state']
+            if state == 'succeeded':
+                return dict(dependency_status='ready' if parent == immediate else 'waiting')
+            if state in ('failed', 'cancelled'):
+                return dict(dependency_status='blocked', blocked_by=parent, blocked_reason=f'prerequisite {state}: {parent}')
+            parent = prerequisite['request'].get('after')
+        return dict(dependency_status='waiting')
+
+    @classmethod
+    def projected(cls, db, j):
+        return {**j, **cls.dependency(db, j)} if j['state'] == 'queued' else j
+
     def get(self, job):
         with self.transaction() as db:
-            return self.read(db,job)
+            return self.projected(db, self.read(db, job))
 
     def listing(self, limit=100):
         with self.transaction() as db:
-            return [json.loads(r[0]) for r in db.execute(
+            return [self.projected(db, json.loads(r[0])) for r in db.execute(
                 "SELECT data FROM jobs ORDER BY created DESC LIMIT ?", (limit,))]
 
     def events(self, job):
@@ -128,10 +155,7 @@ class Queue(QueueReader):
                 return
             for (raw,) in db.execute("SELECT data FROM jobs WHERE state='queued' ORDER BY priority DESC,created").fetchall():
                 j = json.loads(raw)
-                if j['ready']>time.time() or not accepts(j):
-                    continue
-                dep = j['request'].get('after')
-                if dep and self.read(db,dep)['state']!='succeeded':
+                if j['ready'] > time.time() or self.dependency(db, j).get('dependency_status') in ('waiting', 'blocked') or not accepts(j):
                     continue
                 if device and device!='cpu':j['device']=device
                 j.update(state='running', worker=worker, lease=uuid4().hex, host=j['host'] or host,

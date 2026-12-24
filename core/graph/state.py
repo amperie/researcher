@@ -15,6 +15,8 @@ class ResearchState(TypedDict, total=False):
     # -------------------------------------------------------------------------
     # Input / control
     # -------------------------------------------------------------------------
+    pipeline_outcome: dict
+    """Framework-owned lifecycle projection: last executed stage, status and reason."""
     scientific_state: dict
     """Human-readable, structured scientific state for opt-in profiles."""
     research_mode: str

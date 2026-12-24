@@ -49,7 +49,8 @@ def start_stage(stage: str) -> None:
 def finish_stage(stage: str, *, status: str = "done") -> None:
     with _LOCK:
         _STATE["stage"] = stage
-        _STATE["stage_done"] = max(int(_STATE.get("stage_done") or 0), int(_STATE.get("stage_index") or 0))
+        if status != "retrying":
+            _STATE["stage_done"] = max(int(_STATE.get("stage_done") or 0), int(_STATE.get("stage_index") or 0))
         _STATE["message"] = status
     render()
 

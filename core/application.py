@@ -76,11 +76,12 @@ def run_pipeline_graph(
 
     # Static preflight before any scientific-provider callback.
     steps = pipeline_steps(profile)
-    graph = build_graph(profile, start_node=start_node)
+    graph = build_graph(profile, start_node=start_node, resume_state=initial_state)
     if profile.get("scientific_research"):
         from core.plugins.loader import load_adapter
         begin_loop = load_adapter(profile).begin_loop
-        owned_fields = ("checkpoint_run_id", "checkpoint_origin_run_id", "resume_completed_stages", "extensions")
+        owned_fields = ("checkpoint_run_id", "checkpoint_origin_run_id", "resume_completed_stages", "completed_stages",
+                        "pipeline_outcome", "extensions", "extension_metadata", "stage_visits")
         owned = {k:deepcopy(initial_state[k]) for k in owned_fields if k in initial_state}
         initial_state = begin_loop(profile, initial_state)
         for k in owned_fields:
@@ -112,7 +113,8 @@ def run_pipeline_graph(
         status = outcome.get("status", "completed")
         if profile.get("scientific_research"):
             save_snapshot = load_adapter(profile).save_snapshot
-            callback_state = {**final_state, **{k:deepcopy(final_state[k]) for k in ("extensions","pipeline_outcome","completed_stages","resume_completed_stages") if k in final_state}}
+            callback_state = {**final_state, **{k:deepcopy(final_state[k]) for k in ("extensions","extension_metadata",
+                              "stage_visits","pipeline_outcome","completed_stages","resume_completed_stages") if k in final_state}}
             if status == "completed":
                 final_state["scientific_state"] = save_snapshot(profile, callback_state, "loop_complete", terminal=True)
             else:
@@ -231,6 +233,19 @@ def run_iterations(profile_name, profile, *, seed, start_node, run_mode,
         reporter(final_state, profile_name)
         seen_directions.add(current_direction)
         completed_runs += 1
+
+        if (final_state.get("pipeline_outcome") or {}).get("status") == "stopped":
+            log.info("Stopping iteration loop at a declared pipeline stop.")
+            # Legacy directed loops saved a director stop record. Retain the
+            # observational contract without running a new model/provider.
+            if run_mode == "loop" and profile.get("director", {}).get("enabled"):
+                from core.graph.history import record
+                decision = {"action": "stop", "reason": final_state["pipeline_outcome"].get("reason") or
+                            "Pipeline stop", "actual_action": "stop"}
+                observation = {**final_state, "director_decision": decision}
+                write_snapshot(profile_name, "director", observation)
+                record(dev_path("state", profile_name), "director", observation, {"director_decision": decision})
+            break
 
         if run_mode == "single":
             break

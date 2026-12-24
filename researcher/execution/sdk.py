@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 from .lineage import current_campaign
-from .lifecycle import JobObservation, LifecycleState
+from .lifecycle import BackendCapabilities, JobObservation, LifecycleState
 from .queue import Queue
 from .runtime import Scheduler
 
@@ -30,6 +30,7 @@ class Submit(BaseModel):
     retries:int=Field(default=1,ge=0,le=3)
     campaign_id:str|None=Field(default=None,pattern=r"^[a-zA-Z0-9_.:-]{1,192}$")
     after:str|None=Field(default=None,pattern=r'^[a-f0-9]{32}$')
+    recovery_policy:Literal['legacy','reconcile']|None=None
 
 
 def public(record):
@@ -49,11 +50,11 @@ class Job:
     _owner:'Researcher'=field(repr=False)
 
     def status(self)->dict:
-        return public(self._owner._queue.get(self.id))
+        return self._owner.backend.report(self)
 
     def observe(self) -> JobObservation:
         """Additive normalized lifecycle; status() preserves its v1 wire format."""
-        return JobObservation.from_record(self.status(), status_key="state")
+        return self._owner.backend.observe(self)
 
     @property
     def state(self)->str:
@@ -67,12 +68,10 @@ class Job:
         return self._owner._queue.events(self.id)
 
     def cancel(self):
-        self._owner._queue.change(self.id,'cancel')
-        return self
+        return self._owner.backend.cancel(self)
 
     def resume(self):
-        self._owner._queue.change(self.id,'resume')
-        return self
+        return self._owner.backend.resume(self)
 
     def prioritize(self,value:int):
         if type(value) is not int or not -100<=value<=100:
@@ -97,6 +96,45 @@ class Job:
         return snapshot['results']
 
 
+class QueueExecutionBackend:
+    """Canonical control facade around the existing durable queue.
+
+    Claim/finish are owned by the scheduler, not by public callers.
+    Recovery reattaches to durable evidence. Resume is a separate explicit
+    operator replay decision, equivalent to Job.resume().
+    """
+    capabilities = BackendCapabilities(cancel=True, recover=True, claim=True)
+
+    def __init__(self, owner: 'Researcher'):
+        self._owner = owner
+
+    def _id(self, handle: Job) -> str:
+        if handle._owner.folder != self._owner.folder:
+            raise ValueError("Job belongs to another queue")
+        return handle.id
+
+    def submit(self, request: Submit) -> Job:
+        return self._owner._submit_request(request)
+
+    def report(self, handle: Job) -> dict:
+        return public(self._owner._queue.get(self._id(handle)))
+
+    def observe(self, handle: Job) -> JobObservation:
+        return JobObservation.from_record(self.report(handle), status_key="state")
+
+    def cancel(self, handle: Job) -> Job:
+        self._owner._queue.change(self._id(handle), 'cancel')
+        return handle
+
+    def recover(self, handle: Job) -> Job:
+        self._owner._queue.get(self._id(handle))
+        return handle
+
+    def resume(self, handle: Job) -> Job:
+        self._owner._queue.change(self._id(handle), 'resume')
+        return handle
+
+
 class Researcher:
     """Access one queue by filesystem path. Only one process may own its scheduler."""
     def __init__(self,folder:Path|str|None=None,*,hosts=None,adapter=None):
@@ -116,6 +154,10 @@ class Researcher:
         self.folder.mkdir(mode=0o700,parents=True,exist_ok=True)
         self._queue=Queue(self.folder/'queue.db')
 
+    @property
+    def backend(self) -> QueueExecutionBackend:
+        return QueueExecutionBackend(self)
+
     def tasks(self)->dict:
         from copy import deepcopy
         return deepcopy(self.adapter.catalog)
@@ -132,21 +174,26 @@ class Researcher:
         return Job(job_id,self)
 
     def submit(self,task:str,*,mode:Literal['smoke','full']='smoke',host:str|None=None,
-               priority:int=0,retries:int=1,after:Job|str|None=None,request_id:str|None=None,campaign_id:str|None=None)->Job:
+               priority:int=0,retries:int=1,after:Job|str|None=None,request_id:str|None=None,campaign_id:str|None=None,
+               recovery_policy:Literal['legacy','reconcile']|None=None)->Job:
         if isinstance(after,Job):
             if after._owner.folder!=self.folder:raise ValueError('Dependency belongs to another queue')
             after=after.id
         request=Submit(campaign_id=current_campaign() if campaign_id is None else campaign_id,task=task,mode=mode,host=host,priority=priority,retries=retries,after=after,
-                       request_id=uuid4().hex if request_id is None else request_id)
+                       request_id=uuid4().hex if request_id is None else request_id,recovery_policy=recovery_policy)
         return self.submit_request(request)
 
     def submit_request(self,request:Submit)->Job:
         """Enqueue a validated request from a Python caller or transport."""
+        return self.backend.submit(request)
+
+    def _submit_request(self,request:Submit)->Job:
         host,task=request.host,request.task
         if host is not None and host not in self.hosts:raise ValueError('Unknown host')
         if task not in self.adapter.catalog:raise ValueError('Unknown task')
         spec=request.model_dump()
         if not spec['campaign_id']:spec.pop('campaign_id')
+        if spec['recovery_policy'] is None:spec.pop('recovery_policy')
         stages=self.adapter.plan(spec)
         if (not isinstance(stages, (list, tuple)) or not stages
                 or not all(isinstance(stage, str) and stage.strip() and not any(c in stage for c in "/\\:\0") for stage in stages)

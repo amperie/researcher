@@ -22,11 +22,15 @@ def begin(state):
     completed = state.get("resume_completed_stages")
     if not (parent and isinstance(completed, list) and all(isinstance(item, str) for item in completed)):
         completed = []
+    visits = state.get("stage_visits")
+    if not (parent and isinstance(visits, dict)):
+        visits = {}
     return {"checkpoint_run_id": run_id,
             "checkpoint_parent_run_id": parent,
             "checkpoint_origin_run_id": origin,
             "pipeline_outcome": {},
             "completed_stages": list(completed),
+            "stage_visits": dict(visits),
             "resume_completed_stages": []}
 
 
@@ -135,6 +139,31 @@ def verify(state, profile, path, expected_stage=None):
         completed = state["completed_stages"]
         if not isinstance(completed, list) or any(not isinstance(item,str) or not _STAGE.fullmatch(item) for item in completed) or len(set(completed)) != len(completed):
             raise ValueError(f"Invalid checkpoint completion ledger: {path}")
+    if "stage_visits" in state:
+        visits = state["stage_visits"]
+        if (not isinstance(visits, dict) or any(not isinstance(k, str) or not _STAGE.fullmatch(k)
+                or type(v) is not int or v < 0 for k, v in visits.items())):
+            raise ValueError(f"Invalid checkpoint stage visit counts: {path}")
+    if "extension_metadata" in state:
+        metadata = state["extension_metadata"]
+        extensions = state.get("extensions")
+        if (not isinstance(metadata, dict) or not isinstance(extensions, dict)
+                or any(not isinstance(k, str) or not _STAGE.fullmatch(k) or k not in extensions
+                       or not isinstance(v, dict) for k, v in metadata.items())):
+            raise ValueError(f"Invalid checkpoint extension metadata: {path}")
+        for stage, report in metadata.items():
+            count = report.get("attempts")
+            reasons = report.get("retry_reasons")
+            evidence = report.get("evidence")
+            route = report.get("route")
+            if (type(count) is not int or not 1 <= count <= 5
+                    or not isinstance(reasons, list) or len(reasons) != count - 1
+                    or any(not isinstance(v, str) or not v.strip() or len(v) > 256 for v in reasons)
+                    or not isinstance(evidence, dict) or not isinstance(extensions[stage], dict)
+                    or set(evidence) - extensions[stage].keys()
+                    or ("route" in report and (not isinstance(route, str)
+                        or (route not in ("$next", "$end") and not _STAGE.fullmatch(route))))):
+                raise ValueError(f"Invalid checkpoint extension execution report: {path}")
     if state.get("checkpoint_checksum") != _checksum(state):
         raise ValueError(f"Checkpoint checksum mismatch: {path}")
     file = Path(path)

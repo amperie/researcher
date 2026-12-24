@@ -139,7 +139,9 @@ class Queue(QueueReader):
             if action=='cancel' and state in ('queued','running','cancelling'):
                 j['state'] = 'cancelled' if state=='queued' else 'cancelling'
             elif action=='resume' and state in ('failed','cancelled'):
-                j.update(state='queued', ready=0, attempts=0)
+                j.update(state='queued', ready=max(0, j.get('recovery_not_before', 0)), attempts=0)
+                j.pop('recovery_required', None)
+                j.pop('recovery_reason', None)
             elif action=='priority' and state=='queued' and priority is not None:
                 j['priority'] = priority
             else:
@@ -181,18 +183,22 @@ class Queue(QueueReader):
                     continue
                 if device and device != 'cpu':
                     j['device'] = device
+                j.pop('recovery_not_before', None)
                 j.update(state='running', worker=worker, lease=uuid4().hex, host=j['host'] or host,
                          attempts=j['attempts']+1)
                 return self.write(db,j,'claimed')
 
-    def finish(self, claim, ok, message, result=None, *, busy=False):
+    def finish(self, claim, ok, message, result=None, *, busy=False, uncertain=False):
         with self.transaction() as db:
             j = self.read(db,claim['id'])
             if not j['lease'] or j['lease']!=claim['lease']:
                 raise Conflict('Expired claim')
             if j['state']=='cancelling':
-                j['state']='cancelled'
-            elif busy:
+                if uncertain and j['request'].get('recovery_policy') == 'reconcile':
+                    j.update(state='failed', recovery_required=True, recovery_reason=message)
+                else:
+                    j['state']='cancelled'
+            elif busy and not (uncertain and j['request'].get('recovery_policy') == 'reconcile'):
                 j.update(state='queued',ready=time.time()+5,attempts=j['attempts']-1,host=j['request'].get('host'))
                 j.pop('device',None)
             elif ok:
@@ -202,10 +208,16 @@ class Queue(QueueReader):
                     j['state']='succeeded'
                 else:
                     j.update(stage=j['stages'][idx], state='queued', attempts=0, ready=0)
+            elif j['request'].get('recovery_policy') == 'reconcile':
+                # A failed or interrupted command can already have made an
+                # external change. Never infer that replay is safe.
+                j.update(state='failed', recovery_required=True, recovery_reason=message)
             elif j['attempts']<=j['request']['retries']:
                 j.update(state='queued',ready=time.time()+30*j['attempts'])
             else:
                 j['state']='failed'
+            if j.get('recovery_required') and uncertain:
+                j['recovery_not_before']=time.time()+45
             j.update(lease=None,worker=None)
             return self.write(db,j,message)
 
@@ -214,6 +226,13 @@ class Queue(QueueReader):
         with self.transaction() as db:
             for (raw,) in db.execute("SELECT data FROM jobs WHERE state IN ('running','cancelling')").fetchall():
                 j=json.loads(raw)
-                j.update(state='cancelled' if j['state']=='cancelling' else 'queued',
-                         lease=None,worker=None,ready=time.time()+45)
-                self.write(db,j,'controller restarted; keep finished stages')
+                if j['request'].get('recovery_policy') == 'reconcile':
+                    j.update(state='failed', recovery_required=True,
+                             recovery_reason='controller restarted with an unresolved execution',
+                             lease=None, worker=None, ready=time.time()+45)
+                    j['recovery_not_before']=j['ready']
+                    self.write(db,j,'controller restarted; reconcile external effects before resume')
+                else:
+                    j.update(state='cancelled' if j['state']=='cancelling' else 'queued',
+                             lease=None,worker=None,ready=time.time()+45)
+                    self.write(db,j,'controller restarted; keep finished stages')

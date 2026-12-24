@@ -16,8 +16,10 @@ class ResearchState(TypedDict, total=False):
     # Input / control
     # -------------------------------------------------------------------------
     extensions: dict[str, dict]
+    extension_metadata: dict[str, dict]
     completed_stages: list[str]
     resume_completed_stages: list[str]
+    stage_visits: dict[str, int]
     checkpoint_run_id: str
     checkpoint_parent_run_id: str
     checkpoint_origin_run_id: str

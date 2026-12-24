@@ -75,9 +75,30 @@ def implementation_decision(state, failure):
 
 
 def decide(profile, state):
-    """The model recommends an action. Only framework-approved transitions can run."""
+    """Approve one explicit follow-up; never return an unavailable entry route."""
+    decision = _recommend(profile, state)
+    if decision.get("action") == "stop":
+        return decision
+    action = decision.get("action")
+    target = {
+        **ENTRY, "advance": "prepare_experiment", "diagnose": "execute_experiment",
+    }.get(action)
+    steps = (profile.get("pipeline") or {}).get("steps")
+    if not target or (steps is not None and target not in steps):
+        return {**stop("Director continuation route unavailable in the configured pipeline"),
+                "recommended_action": action, "actual_action": "stop"}
+    return {**decision, "actual_action": action, "entry_stage": target}
+
+
+def _recommend(profile, state):
+    """Provider recommendations are translated to deterministic policy decisions."""
     if state.get("implementation_decision"):
-        return state["implementation_decision"]
+        decision = state["implementation_decision"]
+        if isinstance(decision, dict) and decision.get("action") == "stop":
+            return decision
+        return {**stop("Implementation retry must complete within the current graph"),
+                "recommended_action": decision.get("action") if isinstance(decision, dict) else None,
+                "actual_action": "stop"}
     if state.get("planning_error"):
         return stop(f"Planning retries exhausted: {state['planning_error']}")
     recovery = (state.get("trial_context") or {}).get("timeout_decision")
@@ -151,7 +172,10 @@ def decide(profile, state):
             response = model.invoke([("system", instructions), ("human", json.dumps(evidence, default=str))])
             decision = extract_json_object(response.content)
             if not branch:
-                return validate_decision(profile, state, decision)
+                approved = validate_decision(profile, state, decision)
+                proposed = decision.get("action")
+                return {**approved, "recommended_action": proposed if isinstance(proposed, str) else None,
+                        "actual_action": approved["action"]}
             key = decision.get("diagnostic")
             reason = decision.get("reason")
             if isinstance(reason, str) and reason.strip():

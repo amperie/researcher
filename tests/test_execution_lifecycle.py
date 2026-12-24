@@ -88,7 +88,12 @@ def test_busy_worker_and_lost_heartbeat(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "killpg", Mock(), raising=False)
     proc = subprocess.Popen.return_value
     proc.poll.return_value = None
-    proc.wait.side_effect = [subprocess.TimeoutExpired("demo", 8), 1]
+    proc.pid = 123
+    if os.name != "nt" and hasattr(os,"waitid") and hasattr(os,"WNOWAIT"):
+        monkeypatch.setattr(os,"waitid",Mock(return_value=object()))
+        proc.wait.return_value = 1
+    else:
+        proc.wait.side_effect = [subprocess.TimeoutExpired("demo", 8), 1]
 
     def run():
         monkeypatch.setattr(guard.sys, "stdin", io.StringIO(json.dumps(config) + "\nping\nstop\n"))

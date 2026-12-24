@@ -5,11 +5,13 @@ from pathlib import Path
 import base64
 import json
 import logging
+import math
 import os
 import subprocess
 import sys
 import threading
 import time
+from uuid import uuid4
 from .guard import lock
 
 log=logging.getLogger(__name__)
@@ -41,9 +43,14 @@ class Scheduler:
 
     def start(self):
         self.lock=lock(self.folder/'controller.lock')
-        self.q.recover()
-        self.thread=threading.Thread(target=self.loop,daemon=True)
-        self.thread.start()
+        try:
+            self.q.recover()
+            self.thread=threading.Thread(target=self.loop,daemon=True)
+            self.thread.start()
+        except BaseException:
+            self.lock.close()
+            self.pool.shutdown()
+            raise
 
     def close(self):
         self.stop.set()
@@ -85,19 +92,28 @@ class Scheduler:
         config=self.hosts.get(host,{})
         stage=j['stage']
         path=self.folder/j['id']
-        ok=busy=False
+        ok=busy=uncertain=False
         message='interrupted'
         result={}
         try:
             path.mkdir(exist_ok=True)
-            command=self.adapter.command(j,info)
+            command=dict(self.adapter.command(j,info))
             if j['request'].get('campaign_id'):
                 command['env']={**command.get('env',{}),'RESEARCHER_CAMPAIGN_ID':j['request']['campaign_id']}
             args=[sys.executable,'-u',str(GUARD)]
             if 'ssh' in config:
                 code=base64.b64encode(FileStore.binary(GUARD)).decode()
                 args=ssh(config)+[f"""python3 -u -c 'import base64;exec(base64.b64decode("{code}"))'"""]
-            deadline=time.monotonic()+command.pop('timeout',86400)
+            timeout=command.pop('timeout',86400)
+            if isinstance(timeout, bool) or not isinstance(timeout,(int,float)) or not math.isfinite(timeout) or timeout<=0:
+                raise ValueError('Worker timeout must be a positive finite duration')
+            deadline=time.monotonic()+timeout
+            strict=j['request'].get('recovery_policy')=='reconcile'
+            busy_marker='RESEARCHER_BUSY'
+            if strict:
+                token=uuid4().hex
+                command['busy_token']=token
+                busy_marker+=' '+token
             logfile=path/(stage+'.log')
             if getattr(self.adapter,'fresh_log',False) and logfile.exists():
                 logfile.replace(path/f'{stage}-{time.time_ns()}.log')
@@ -115,26 +131,46 @@ class Scheduler:
                             self.q.heartbeat(worker,dict(**info,job=j['id'],stage=stage))
                             p.stdin.write(b'ping\n')
                             p.stdin.flush()
-                            try:p.wait(3)
+                            try:p.wait(min(3, max(.01, deadline-time.monotonic())))
                             except subprocess.TimeoutExpired:pass
                         else:
                             ok=p.returncode==0
                             message=f'{stage} exit {p.returncode}'
                     finally:
-                        p.stdin.close()
-                        try:p.wait(20)
-                        except subprocess.TimeoutExpired:p.kill()
+                        try:
+                            p.stdin.close()
+                        except BrokenPipeError:
+                            pass
+                        try:
+                            p.wait(20)
+                        except subprocess.TimeoutExpired:
+                            # Guard has its own heartbeat deadline; an SSH
+                            # transport exit does not certify remote effects.
+                            p.kill()
+                            p.wait()
+                            ok=False
+                            message='guard did not acknowledge shutdown'
+                            uncertain=True
+            # SSH may disconnect before the host-side guard reports completion.
+            # Do not certify cancellation solely from a transport exit.
+            if p.returncode not in (0, 75, 125):
+                uncertain=True
             if p.returncode==75:
                 with FileStore.stream(logfile, 'rb') as source:
                     source.seek(start)
-                    busy=source.readline().strip()==b'RESEARCHER_BUSY'
+                    busy=source.readline().strip()==busy_marker.encode()
+                if strict and not busy:
+                    uncertain=True
             if ok:
                 result=self.adapter.result(j)
+                # Serialization failure is a failed result, not a permanently leased job.
+                json.dumps(result, allow_nan=False)
         except Exception as exc:
             log.exception('Execution failed %s',j['id'])
             ok=False
+            uncertain=True
             message=type(exc).__name__
         finally:
             if not self.stop.is_set():
-                self.q.finish(j,ok,message,result,busy=busy)
+                self.q.finish(j,ok,message,result,busy=busy,uncertain=uncertain)
             self.q.heartbeat(worker,dict(**info,job=None))

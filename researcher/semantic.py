@@ -220,8 +220,10 @@ def _unique(items, key, path):
 
 def _missing(container, path):
     null = container["value"] is None
-    if null != ("missing_reason" in container):
-        _fail(path, "null value requires missing_reason; measured value must not include missing_reason")
+    if null and "missing_reason" not in container:
+        _fail(_at(path, "missing_reason"), "required when value is null; explain why the measurement is missing")
+    if not null and "missing_reason" in container:
+        _fail(_at(path, "missing_reason"), "remove missing_reason when a measured value is present")
 
 
 def _reason(data, path, states, *, status_key="status", reason_key="reason"):

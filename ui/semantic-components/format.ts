@@ -53,8 +53,13 @@ function distance(value:number, objective:SemanticObjectiveKind):number|null {
 }
 
 export interface MetricChange { absolute:string; relative?:string; interpretation:string }
-const signed=(n:number,format:SemanticFormat,fallback?:number):string=>
-  (n>0?"+":"") + precision(Object.is(n,-0)?0:n,format,fallback);
+const signed=(n:number,format:SemanticFormat,fallback?:number):string=>{
+  const rendered=precision(Object.is(n,-0)?0:n,format,fallback);
+  // A nonzero measured change must not be displayed as +/-0, especially
+  // when the direction label correctly reports an improvement/decline.
+  const visible=n!==0&&Number(rendered)===0?n.toExponential(3):rendered;
+  return (n>0?"+":"")+visible;
+};
 
 /** No ranking without measured comparable baseline and known direction. */
 export function compareMetric(m:SemanticMetricComparison):MetricChange|null {

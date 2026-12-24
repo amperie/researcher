@@ -17,7 +17,7 @@ test("all 18 components compile, priority and semantic order independent of arra
   assert.deepEqual(input,original);
   const reversed=doc();reversed.sections.reverse();reversed.models.reverse();reversed.actions.reverse();
   assert.deepEqual(compilePlan(reversed).sections.map(s=>s.section.id),p.sections.map(s=>s.section.id));
-  assert.equal(p.sections[0].model.type,"finding"); // fixture's only primary
+  assert.equal(p.sections[0].model.type,"status"); // partial evidence must qualify the finding
 });
 test("bad version, identity, unknown model, incompatible mode, valid siblings",()=>{
   const unknown=doc();unknown.api="researcher.presentation/900";
@@ -82,4 +82,137 @@ test("fraction difference is percentage points; no invented baseline",()=>{
   assert.match(compareMetric(m).absolute,/-2.4 percentage points/);
   delete m.baseline;
   assert.equal(compareMetric(m),null);
+});
+
+test("equal-priority comparison comes immediately after objective, before interpretation",()=>{
+  const d=doc();
+  for (const s of d.sections) if (["understand_objective","understand_finding","compare_outcomes"].includes(s.intent)) {
+    s.priority="primary";s.disclosure="default";
+  }
+  const p=compilePlan(d);
+  assert.deepEqual(p.sections.filter(s=>s.section.priority==="primary").map(s=>s.section.intent),
+    ["monitor_health","understand_objective","compare_outcomes","understand_finding"]);
+});
+
+test("stale malformed scientific claims, targets and unbound forms fail locally",()=>{
+  const d=doc();
+  const finding=d.models.find(m=>m.type==="finding");
+  finding.status="verified";
+  delete finding.evidence_refs;
+  const metric=d.models.find(m=>m.type==="metric_comparison");
+  metric.objective={kind:"target",target_range:{min:20,max:1}};
+  const form=d.models.find(m=>m.type==="form");
+  const noInput=d.actions.find(a=>a.kind==="refresh");
+  form.action_ref=noInput.id;
+  const p=compilePlan(d);
+  assert.equal(p.fallback,false);
+  assert(!p.sections.some(s=>["finding","metric_comparison","form"].includes(s.model.type)));
+  assert(p.sections.some(s=>s.model.type==="objective"));
+});
+
+test("nonzero measured differences do not round to a false zero",()=>{
+  const m=doc().models.find(m=>m.type==="metric_comparison");
+  m.value=0.999999;m.baseline.value=1;m.format.precision=3;
+  const delta=compareMetric(m);
+  assert.match(delta.interpretation,/Better/);
+  assert.match(delta.absolute,/-1\.000e-6/);
+  assert(!delta.relative.includes("-0.00%"));
+});
+
+test("urgent source limitation and required intervention are never hidden by disclosure",()=>{
+  const d=doc();
+  const st=d.sections.find(s=>s.intent==="monitor_health");
+  st.priority="diagnostic";st.disclosure="on_demand";
+  const iv=d.sections.find(s=>s.intent==="resolve_intervention");
+  iv.priority="advanced";iv.disclosure="on_demand";
+  d.models.find(m=>m.type==="intervention").status="required";
+  const original=structuredClone(d);
+  const p=compilePlan(d);
+  assert.deepEqual(d,original);
+  assert.deepEqual(p.sections.slice(0,2).map(({section})=>[section.intent,section.priority,section.disclosure]),
+    [["monitor_health","primary","default"],["resolve_intervention","primary","default"]]);
+});
+
+test("generated catalog and trusted registry contain the same exhaustive model set",async()=>{
+  const {registry,modelLabel}=await import("../../web/static/ui/registry/renderers.js");
+  const {COMPONENT_CATALOG}=await import("../../web/static/ui/contracts/generated.js");
+  assert.deepEqual(Object.keys(registry).sort(),COMPONENT_CATALOG.components.map(c=>c.model).sort());
+  for (const m of fixture.models) assert.equal(modelLabel(m),registry[m.type].label(m));
+});
+
+test("campaign and parent fallback do not cross profiles",async()=>{
+  const {buildLibrary}=await import("../../web/static/ui/shell/library.js");
+  const row=(source,id,profile,kind,legacy={})=>({
+    source,namespace:"",profile:"",key:id,id:"scope-"+id,legacy_id:id,
+    title:id,status:source==="execution"?"succeeded":"recorded",kind,last:"2026-01-01",trials:[],
+    legacy:{profile,...legacy},
+  });
+  const alpha=row("history","history-alpha","alpha","Campaign",{campaign_id:"shared"});
+  const beta=row("execution","job-beta","beta","Run",{campaign_id:"shared",requestMode:"full",parent:"history-alpha"});
+  const gamma=row("execution","job-gamma","gamma","Run",{campaign_id:"shared",requestMode:"full"});
+  let result=buildLibrary([alpha,beta,gamma]);
+  assert.equal(result.byId.get(beta.id).parent,undefined);
+  assert.equal(result.byId.get(gamma.id).parent,undefined);
+  assert.equal(result.relationships.get(alpha.id),undefined);
+  const betaCampaign=row("history","history-beta","beta","Campaign",{campaign_id:"shared"});
+  result=buildLibrary([alpha,beta,betaCampaign]);
+  assert.equal(result.byId.get(beta.id).parent,betaCampaign.id);
+  assert.equal(result.relationships.get(betaCampaign.id)[0].target.id,beta.id);
+  assert.equal(result.relationships.get(alpha.id),undefined);
+  const archive=row("archive","archive-key","beta","Research");
+  const origin=row("provider","origin","alpha","Study",{external:[{role:"review",archive:"archive-key",profile:"beta"}]});
+  result=buildLibrary([origin,archive]);
+  assert.equal(result.byId.get(origin.id).parent,archive.id);
+  origin.legacy.external[0].profile="gamma";
+  result=buildLibrary([origin,archive]);
+  assert.equal(result.byId.get(origin.id).parent,undefined);
+  assert.equal(result.relationships.get(archive.id),undefined);
+});
+
+test("action-specific API rejects inconsistent success and orphan reports",async()=>{
+  const {api}=await import("../../web/static/ui/api/client.js");
+  const previousFetch=globalThis.fetch, previousWindow=globalThis.window;
+  globalThis.window={setTimeout};
+  const response=value=>{globalThis.fetch=async()=>new Response(JSON.stringify(value));};
+  const scope={source:"record",namespace:"",profile:"alpha",key:"source",id:"scope-source",legacy_id:"source"};
+  const edit={record_id:"",title:"Handoff",launch_direction:"direction",suggested_direction:"direction",rationale:"",user_notes:"",snippets:[]};
+  const seed={record_id:"",title:"Seed",research_direction:"direction",proposal_template:{name:"proposal"},planning_notes:"",snippets:[]};
+  try {
+    response({handoff:{record_id:"saved",source_experiment_record_id:"source"},saved_handoffs:[]});
+    await assert.rejects(api.saveHandoff(scope,edit),{status:422});
+    const saved={...edit,record_id:"saved",source_experiment_record_id:"source",copy_command:"uv run ...",prompt_preview:"Preview",updated_at:"now"};
+    response({handoff:saved,saved_handoffs:[{...saved,title:"Other"}]});
+    await assert.rejects(api.saveHandoff(scope,edit),{status:422});
+    response({handoff:saved,saved_handoffs:[saved]});
+    assert.equal((await api.saveHandoff(scope,edit)).handoff.record_id,"saved");
+    const savedSeed={...seed,record_id:"seed",source_experiment_record_id:"source",copy_command:"uv run ...",prompt_preview:"Preview",updated_at:"now"};
+    response({proposal_seed:savedSeed,saved_proposal_seeds:[savedSeed],draft:{...seed,prompt_preview:"Preview",source_experiment_record_id:"other",profile_name:"alpha"}});
+    await assert.rejects(api.saveSeed(scope,seed),{status:422});
+    response({proposal_seed:savedSeed,saved_proposal_seeds:[savedSeed],draft:{...seed,prompt_preview:"Preview",source_experiment_record_id:"source",profile_name:"alpha"}});
+    assert.equal((await api.saveSeed(scope,seed)).proposal_seed.record_id,"seed");
+    const counts={orphan_chroma_records:1,orphan_neo4j_records:0,orphan_artifact_metadata_records:0,orphan_artifact_storage_objects:0};
+    const deleted={chroma_records:1,neo4j_records:0,artifact_metadata_records:0,artifact_storage_objects:0};
+    response({mode:"scan",totals:counts,profiles:[{complete:true}],errors:[]});
+    await assert.rejects(api.scanOrphans(),{status:422});
+    response({mode:"scan",totals:counts,profiles:[{profile_name:"alpha",complete:true,counts:{...counts,orphan_chroma_records:0},errors:[]}],errors:[]});
+    await assert.rejects(api.scanOrphans(),{status:422});
+    const profile={profile_name:"alpha",complete:true,counts,errors:[]};
+    response({mode:"scan",totals:counts,profiles:[profile],errors:[]});
+    assert.equal((await api.scanOrphans()).totals.orphan_chroma_records,1);
+    response({mode:"delete",totals:counts,deleted,profiles:[],errors:[]});
+    await assert.rejects(api.deleteOrphans(true),{status:422});
+    response({mode:"delete",totals:counts,deleted,profiles:[{...profile,deleted}],errors:[]});
+    assert.equal((await api.deleteOrphans(true)).deleted.chroma_records,1);
+  } finally {
+    globalThis.fetch=previousFetch;
+    if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+  }
+});
+
+test("saved vector projection distinguishes errors, missing and unchecked evidence",async()=>{
+  const {chromaStatus}=await import("../../web/static/ui/diagnostics/record.js");
+  assert.equal(chromaStatus({record:{error:"Backend unavailable"}}),"Unavailable: Backend unavailable");
+  assert.equal(chromaStatus({record:null}),"Missing");
+  assert.equal(chromaStatus({}),"Not checked");
+  assert.equal(chromaStatus({record:{id:"saved"}}),"Present");
 });

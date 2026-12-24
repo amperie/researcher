@@ -28,6 +28,8 @@ jobs:
           python examples/extensions/batch/check.py
           python examples/extensions/stage/check.py
           python examples/extensions/domain/check.py
+          python examples/extensions/semantic/check.py
+          python examples/extensions/semantic-cleanroom/check.py
           python tools/check_profile.py examples/extensions/stage/stage_fixture.yaml
           python tools/check_profile.py examples/extensions/domain/domain_fixture.yaml --require-method execute_experiment --require-method build_memory_records
       - name: Run tests and enforce coverage

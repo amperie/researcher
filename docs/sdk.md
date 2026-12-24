@@ -117,3 +117,37 @@ cross-field numeric bounds, and encoded size limits. Existing unversioned view
 data is not retroactively strictly validated. A successful provider reply that
 fails the opt-in view contract raises `ProviderOutputError` and leaves the
 campaign reservation pending for reconciliation rather than replaying effects.
+
+## Semantic UI SDK (optional, dependency-free)
+
+The portable `researcher.presentation/1` declaration is distinct from both
+the outer provider transport (`researcher/1`) and the legacy transient
+`researcher/view/1` hints. Existing SDK calls, stored evidence and providers
+are unchanged; native presentation is optional and read-only.
+
+| Public API | Use |
+|---|---|
+| `SEMANTIC_PRESENTATION_API` | Supported presentation version |
+| `semantic_catalog()`, `semantic_fixtures()` | Installed authoritative catalog and positive/negative fixtures |
+| `schema("semantic-presentation-v1")` | Installed machine-readable schema |
+| `negotiate_presentation(manifest)` | Select an explicitly advertised supported version or return None |
+| `validate_semantic(document, resource_id=..., view=..., resource_kind=...)` | Strict validation; raises actionable `ContractError` |
+| `compile_semantic(document, resource_id=..., view=..., resource_kind=...)` | Host-compatible tolerant compilation; never repairs scientific facts |
+| `researcher.semantic_types.PresentationEnvelope` | Generated Python TypedDict; validation is still required |
+
+```sh
+researcher-contract provider provider.json --capability semantic_presentation
+researcher-contract catalog
+researcher-contract semantic-fixtures
+researcher-contract schema semantic-presentation-v1
+researcher-contract semantic overview.json --resource-id heldout-trial --view overview --resource-kind trial
+```
+
+Author extensions using only the installed SDK and
+[semantic authoring guide](extensibility/semantic-presentation.md).
+The [starter](../examples/extensions/semantic/README.md) demonstrates actual
+subprocess compatibility, all four views, and a scoped artifact. Existing
+legacy hints remain valid, and homogeneous-looking legacy metrics are not
+automatically comparable. For a new semantic model or intent, follow the
+[normative UX capability extension process](ux-engineering.md); never import
+host internals or create plugin-specific frontend code.

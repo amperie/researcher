@@ -11,6 +11,8 @@ clients of the installed public SDK. Each creates disposable local state.
 | [stage](stage/README.md) | Profile-local typed stages, namespaced output and verified snapshot resume |
 | [batch](batch/README.md) | One local CPU job, durable job plan/reducer and resume |
 | [domain](domain/README.md) | Domain adapter positional bridge and memory-record hook, local canonical graph persistence |
+| [semantic](semantic/README.md) | Optional semantic presentation, strict offline validation, four read-only views and original Explorer methods |
+| [semantic-cleanroom](semantic-cleanroom/README.md) | Independent AI-authored external provider, explicit scientific comparison, strict negative checks and no frontend code |
 
 Install the SDK in an isolated environment first. From the framework checkout:
 
@@ -22,6 +24,8 @@ python examples/extensions/mixed/check.py
 python examples/extensions/batch/check.py
 python examples/extensions/stage/check.py
 python examples/extensions/domain/check.py
+python examples/extensions/semantic/check.py
+python examples/extensions/semantic-cleanroom/check.py
 ```
 
 Node must be available on PATH for the mixed starter. No GPU, SSH, online API,

@@ -12,7 +12,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1] / "ui" / "tests"
 BASELINES = ROOT / "visual-baselines"
 SNAPSHOTS = ROOT / ".visual-snapshots"
-NAMES = tuple(f"outcome-{width}.png" for width in (1440, 1024, 768, 390, 320))
+NAMES = tuple(f"outcome-{width}.png" for width in (1440, 1024, 768, 390, 320)) + (
+    "gallery-desktop.png", "archive-ask-mobile.png", "system-storage.png",
+)
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 

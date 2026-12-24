@@ -14,7 +14,8 @@ as a checkout/framework extension must follow its separate adapter contract.
 | Supply a domain, research source, evaluation or supervisor | Profile catalog, adapter or declared provider capabilities | [Domain hooks](domain.md) |
 | Execute on a controller, local worker, or SSH host | Job plan or queue provider | [Execution and queue](execution.md) |
 | Store reusable evidence or large artifacts | Canonical record builders, projection and artifact adapters | [Memory and artifacts](storage.md) |
-| Present a domain result in the existing Explorer | Declarative evidence hints and explorer.* methods | [Presentation](presentation.md) |
+| Present rich domain results in the semantic workspace | Optional versioned `explorer.presentation`, registered semantic intents, evidence refs | [Semantic presentation](semantic-presentation.md) |
+| Keep legacy Explorer views and historical journals readable | Declarative legacy evidence hints and explorer.* methods | [Legacy presentation](presentation.md) |
 
 Use the installed base SDK without graph dependencies for external subprocess
 providers. Use the checkout only for the graph application and framework-owned
@@ -49,7 +50,10 @@ with the contract CLI. Legacy providers are not retroactively forced to conform
 to new strict opt-in contracts. New extensions should opt into explicit
 reconciliation and strict contracts where appropriate.
 
-There is no arbitrary custom UI widget, DOM or JavaScript registration in this
-release. That belongs to the deferred frontend refactor. An external provider
-can already supply different domain metrics, workflow phases, evidence and
-artifact handles through the existing presentation contract.
+The [normative UX engineering specification](../ux-engineering.md) governs all
+UI extensions, including those written by AI. External providers may declare or
+compose existing semantic intents without frontend code; legacy evidence hints
+remain supported. A genuinely missing semantic concept requires the reviewed
+framework capability extension procedure, not a provider-specific widget, DOM,
+CSS, JavaScript, route, or network call. Validate the declaration and actual
+subprocess protocol before integrating it into the host.

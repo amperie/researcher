@@ -31,7 +31,7 @@ def setup(root: Path):
                       MONGO_URL="mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100", CHROMA_HOST="127.0.0.1", CHROMA_PORT="1")
     os.environ.pop("RESEARCHER_UNASSIGNED_SOURCE", None)
     manifests = []
-    for mode in ("legacy", "catalog", "partial", "bad-root", "missing"):
+    for mode in ("legacy", "catalog", "partial", "bad-root", "missing", "many", "empty"):
         path = root / (mode + ".json")
         methods = ["explorer.runs", "explorer.detail", "explorer.artifact"]
         spec = {"api": "researcher/1", "command": ["{python}", str(ROOT / "ui/tests/fixtures/explorer.py"), mode], "methods": methods, "timeout": 10}
@@ -41,7 +41,7 @@ def setup(root: Path):
         path.write_text(json.dumps(spec))
         manifests.append(str(path))
     os.environ["RESEARCHER_PRIMARY_EXPLORER"] = str(ROOT / "examples/extensions/semantic/provider.json")
-    os.environ["RESEARCHER_EXPLORERS"] = os.pathsep.join([*manifests, str(root / "unavailable-provider.json")])
+    os.environ["RESEARCHER_EXPLORERS"] = os.pathsep.join([*manifests, str(ROOT / "examples/extensions/semantic-cleanroom/provider.json"), str(root / "unavailable-provider.json")])
 
     from researcher import run
     run(ROOT / "examples/mae.json", journals / "example.db")
@@ -59,6 +59,23 @@ def setup(root: Path):
     parent = queue.submit({"request_id": "fixture-parent", "task": "Offline prerequisite", "priority": 10, "mode": "full"}, ["prepare", "publish"])
     queue.change(parent["id"], "cancel")
     queue.submit({"request_id": "fixture-child", "task": "Offline dependent assessment", "priority": 5, "mode": "full", "after": parent["id"]}, ["prepare", "publish"])
+
+    # Lifecycle snapshots through the actual queue state transitions; no worker process
+    # or experiment command is ever launched.
+    def queued(name, title):
+        return queue.submit({"request_id": name, "task": title, "priority": 5, "mode": "full", "retries": 0}, ["prepare", "publish"])
+    queued("fixture-queued", "Synthetic queued assessment")
+    running = queued("fixture-running", "Synthetic running assessment")
+    queue.claim("fixture-running-worker", "fixture-machine", lambda job: job["id"] == running["id"])
+    failed = queued("fixture-failed", "Synthetic failed assessment")
+    claim = queue.claim("fixture-failed-worker", "fixture-machine", lambda job: job["id"] == failed["id"])
+    queue.finish(claim, False, "Synthetic evaluation refused incomplete input")
+    succeeded = queued("fixture-succeeded", "Synthetic completed assessment")
+    claim = queue.claim("fixture-completed-worker", "fixture-machine", lambda job: job["id"] == succeeded["id"])
+    queue.finish(claim, True, "Synthetic preparation recorded", result={"metrics": {"count": 0}})
+    claim = queue.claim("fixture-completed-worker", "fixture-machine", lambda job: job["id"] == succeeded["id"])
+    queue.finish(claim, True, "Synthetic publication recorded", result={"metrics": {"count": 0}})
+    queue.heartbeat("fixture-running-worker", {"stage": "prepare", "host": "fixture-machine"})
 
     # Deterministic archive fixture plus explicit non-LLM Ask implementation.
     from navigator import routes
@@ -88,8 +105,15 @@ def setup(root: Path):
     spool = ArtifactSpool(root / "spool")
     artifacts = ArtifactStore(meta, FilesystemArtifactBackend(root / "files"), spool=spool)
     state = research_state.__wrapped__()
-    for rec in build_core_memory_records(profile, state):
+    records = build_core_memory_records(profile, state)
+    for rec in records:
         docs.upsert(rec)
+    linked = next(rec for rec in records if rec["object_type"] == "experiment_result")
+    archive["fixture-linked-record"] = {
+        **archive["fixture-archive"], "id": "fixture-linked-record",
+        "title": "Archived review linked to saved experiment", "profile": "alpha",
+        "record_ids": [linked["record_id"], "unavailable-record", "invalid/record"],
+    }
     kept = artifacts.store_json({"observation": "kept"}, artifact_type="result", profile_name="alpha")
     artifacts.store_json({"observation": "orphan"}, artifact_type="result", profile_name="alpha")
     docs.upsert({"domain": "alpha", "record_id": "live-reference", "blob_refs": [kept]})

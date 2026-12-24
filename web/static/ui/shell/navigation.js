@@ -8,6 +8,9 @@ function integer(value) {
 }
 export function parseHash(hash) {
     const params = new URLSearchParams(hash.replace(/^#/, ""));
+    if (["source", "key", "namespace", "profile", "run", "view", "pane"].some(name => params.getAll(name).length > 1)) {
+        return { view: "overview", invalid: "Invalid resource scope. The link contains ambiguous parameters." };
+    }
     const rawView = params.get("view");
     const rawPane = params.get("pane");
     const legacyPane = rawView === "changes" || rawView === "state" || rawView === "files"
@@ -18,6 +21,10 @@ export function parseHash(hash) {
         : legacyPane === "files" ? "evidence" : legacyPane ? "diagnostics" : "overview";
     const loop = integer(params.get("loop"));
     const step = integer(params.get("step"));
+    if ((params.has("loop") && (loop === undefined || params.getAll("loop").length !== 1))
+        || (params.has("step") && (step === undefined || params.getAll("step").length !== 1))) {
+        return { view, invalid: "Invalid workflow selection: the loop and stage must be non-negative whole numbers." };
+    }
     const target = { view, ...(loop === undefined ? {} : { loop }), ...(step === undefined ? {} : { step }), ...(legacyPane ? { legacyPane } : {}) };
     const source = params.get("source");
     const key = params.get("key");
@@ -28,6 +35,9 @@ export function parseHash(hash) {
             : source === "record" ? `record-${profile}-${key}` : key;
         const scope = { source, namespace, key, profile, id: "", legacy_id: legacyId };
         target.request = { scope, view, ...(loop === undefined ? {} : { loop }), ...(step === undefined ? {} : { step }) };
+    }
+    else if (params.has("source")) {
+        target.invalid = "Invalid resource scope. Choose an available run or use a valid scoped link.";
     }
     else {
         const legacyId = params.get("run");

@@ -57,16 +57,28 @@ export function renderModel(model:SemanticModel,ctx:ComponentContext):HTMLElemen
   }
 }
 export function modelLabel(model:SemanticModel):string{
-  // Only these two labels are data-dependent; other labels are stable
-  // application-owned intent labels, not provider-authored UI chrome.
-  if(model.type==="metric_comparison")return registry.metric_comparison.label(model);
-  if(model.type==="series")return registry.series.label(model);
-  return ({
-    objective:"Objective",finding:"Finding",comparison_table:"Trial comparison",graph:"Relationships",
-    matrix:"Matrix",timeline:"Workflow",progress:"Progress",status:"Status",hypothesis:"Hypothesis",
-    decision:"Decision",evidence_list:"Supporting evidence",artifact_list:"Artifacts",resource_list:"Related resources",
-    intervention:"Intervention",form:"Form",diagnostics:"Original diagnostics",
-  } as const)[model.type];
+  // The registry is the sole component-label authority. Exhaustiveness is
+  // checked by the discriminated model union, as it is for rendering.
+  switch(model.type){
+    case "objective":return registry.objective.label(model);
+    case "finding":return registry.finding.label(model);
+    case "metric_comparison":return registry.metric_comparison.label(model);
+    case "comparison_table":return registry.comparison_table.label(model);
+    case "series":return registry.series.label(model);
+    case "graph":return registry.graph.label(model);
+    case "matrix":return registry.matrix.label(model);
+    case "timeline":return registry.timeline.label(model);
+    case "progress":return registry.progress.label(model);
+    case "status":return registry.status.label(model);
+    case "hypothesis":return registry.hypothesis.label(model);
+    case "decision":return registry.decision.label(model);
+    case "evidence_list":return registry.evidence_list.label(model);
+    case "artifact_list":return registry.artifact_list.label(model);
+    case "resource_list":return registry.resource_list.label(model);
+    case "intervention":return registry.intervention.label(model);
+    case "form":return registry.form.label(model);
+    case "diagnostics":return registry.diagnostics.label(model);
+  }
 }
 
 export { actionControl as renderAction } from "../semantic-components/common.js";

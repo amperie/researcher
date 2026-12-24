@@ -7,7 +7,7 @@ export function renderObjective(m:SemanticObjective,ctx:ComponentContext):HTMLEl
   const root=block();
   root.append(prose(m.text));
   if(m.context)root.append(muted(m.context));
-  if(m.success_criteria?.length)root.append(el("h4","","Success criteria"),listText(m.success_criteria));
+  if(m.success_criteria?.length)root.append(el("h3","","Success criteria"),listText(m.success_criteria));
   append(root,evidenceLinks(m.evidence_refs,ctx));
   return root;
 }
@@ -34,9 +34,9 @@ export function renderHypothesis(m:SemanticHypothesis,ctx:ComponentContext):HTML
 export function renderDecision(m:SemanticDecision,ctx:ComponentContext):HTMLElement{
   const root=block(), qualification=m.status==="proposed"?"Proposed only — not an executed action":formatLabel(m.status);
   root.append(badge(qualification,m.status),prose(m.text));
-  if(m.rationale)root.append(el("h4","","Rationale"),prose(m.rationale));
-  if(m.next_step)root.append(el("h4","","Next step"),prose(m.next_step));
-  if(m.prerequisites?.length)root.append(el("h4","","Prerequisites"),listText(m.prerequisites));
+  if(m.rationale)root.append(el("h3","","Rationale"),prose(m.rationale));
+  if(m.next_step)root.append(el("h3","","Next step"),prose(m.next_step));
+  if(m.prerequisites?.length)root.append(el("h3","","Prerequisites"),listText(m.prerequisites));
   if(m.authority)root.append(muted("Recorded authority: "+m.authority));
   append(root,evidenceLinks(m.evidence_refs,ctx));
   return root;

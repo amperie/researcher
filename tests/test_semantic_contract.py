@@ -364,3 +364,15 @@ def test_series_shared_axis_representation_not_mixed_across_peer_series():
         validate_semantic(doc)
     series["series"][-1]["points"][0]["x"]="2024-01-01"
     validate_semantic(doc)
+
+
+def test_missing_value_errors_identify_applicable_remediation():
+    doc = document()
+    metric = doc["models"][2]
+    metric["value"] = None
+    with pytest.raises(ContractError, match="missing_reason.*required when value is null"):
+        validate_semantic(doc)
+    metric["value"] = 0
+    metric["missing_reason"] = "not applicable"
+    with pytest.raises(ContractError, match="missing_reason.*remove missing_reason when a measured value"):
+        validate_semantic(doc)

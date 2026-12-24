@@ -249,3 +249,47 @@ def test_legacy_unicode_handle_preserves_existing_single_segment_without_path():
     files = items(result, "artifact_list")
     assert result.artifacts[files[-3]["handle"]]["handle"] == "sample ⅛.json"
     assert "handle" not in files[-2] and "handle" not in files[-1]
+
+
+def test_legacy_metric_history_preserved_without_inventing_comparability():
+    detail = provider_fixture()
+    detail["loops"][0]["steps"] = [
+        {"title":"Reference","stage":"reference","status":"recorded","metrics":{"r":1}, "total":4,
+         "presentation":{"unit":"correct","columns":{"r":{"series":"score"}}}},
+        {"title":"Trial A","stage":"verify","status":"succeeded","metrics":{"a":3,"x":0.1}, "total":4,
+         "presentation":{"unit":"correct","columns":{"a":{"series":"score"}}}},
+        {"title":"Trial B","stage":"verify","status":"succeeded","metrics":{"b":7},"total":8,
+         "presentation":{"unit":"correct","columns":{"b":{"series":"score"}}}},
+        {"title":"Trial C","stage":"verify","status":"failed","metrics":{"c":None},"total":4,
+         "presentation":{"unit":"correct","trend":False,"columns":{"c":{"series":"score"}}}},
+    ]
+    result = mapped(detail)
+    tables = models(result,"comparison_table")
+    assert len(tables)==1 and not models(result,"series")
+    table = tables[0]
+    assert table["comparison"]["status"]=="unknown"
+    denominators = {col["denominator"]:col["id"] for col in table["columns"] if "denominator" in col}
+    assert sorted(denominators)==[4,8]
+    four,eight=denominators[4],denominators[8]
+    assert [row["status"] for row in table["rows"]]==["recorded","succeeded","succeeded","failed"]
+    assert "excluded" in table["rows"][0]["label"] and "excluded" in table["rows"][3]["label"]
+    values = [{v["column_id"]:v["value"] for v in row["values"]} for row in table["rows"]]
+    assert [row[four] for row in values]==[1,3,None,None]
+    assert [row[eight] for row in values]==[None,None,7,None]
+    for index,row in enumerate(table["rows"]):
+        ref=row["evidence_refs"][0]
+        assert result.selections[ref]=={"loop":0,"step":index}
+        assert ref not in result.artifacts
+
+
+def test_legacy_alias_collisions_preserve_both_values_and_settings():
+    original=provider_fixture()
+    steps=original["loops"][0]["steps"]
+    steps[0]["metrics"]={"a":1,"b":2}
+    steps[0]["presentation"].update(settings="Original configuration",columns={"a":{"series":"test"},"b":{"series":"test"}})
+    steps.append({"title":"Other","metrics":{"c":3},"status":"recorded","presentation":{"columns":{"c":{"series":"test"}}}})
+    result=mapped(original,loop=0,step=0)
+    table=models(result,"comparison_table")[0]
+    assert sorted(v["value"] for v in table["rows"][0]["values"] if v["value"] is not None)==[1,2]
+    setting=next(i for i in items(result,"evidence_list") if i["label"]=="Original configuration")
+    assert result.artifacts[setting["ref"]]["value"]==steps[0]["state"]

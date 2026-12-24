@@ -269,3 +269,107 @@ progress { width:100%; height:12px; accent-color:var(--accent); }
   .semantic-presentation > .semantic-section + .semantic-section { padding-top:14px; margin-top:14px; }
   .ui-fast-filters { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
 }
+
+/* Stage 4 visual hierarchy: secondary tools are explicit disclosure on narrow
+   screens; a consistent four-view navigation preserves every entry point. */
+.ui-tools-disclosure { margin-top:8px; }
+.ui-tools-disclosure > summary {
+  display:list-item; width:max-content; max-width:100%; color:var(--muted);
+  font-size:.88rem; line-height:1.35; padding:5px 8px; min-height:28px;
+}
+.ui-tools-disclosure[open] > summary { color:var(--accent); }
+.ui-tools-disclosure .ui-resource-actions { margin-top:4px; }
+.ui-row-meta > span + span::before { content:none; }
+.ui-row-meta { column-gap:8px; }
+.ui-library select { padding-inline:7px; }
+.semantic-stack .semantic-qualifier { padding:8px 12px; }
+.semantic-stack .semantic-actions { align-items:center; margin-block:3px 0; }
+.semantic-metric-grid > .semantic-stack { gap:4px; }
+@media (min-width:901px) {
+  .ui-tools-disclosure > summary { min-height:24px; padding:3px 0; font-size:.82rem; }
+  .ui-tools-disclosure[open] .ui-resource-actions { margin-top:2px; }
+}
+@media (min-width:901px) and (max-width:1100px) {
+  .ui-fast-filters { grid-template-columns:1fr; gap:2px; }
+}
+@media (max-width:600px) {
+  .ui-topbar { position:static; gap:5px 10px; padding:7px 12px; justify-content:space-between; }
+  .ui-topbar a.ui-brand { font-size:1rem; margin:0; justify-content:flex-start; }
+  .ui-topbar-actions { flex:1 1 100%; gap:6px; }
+  .ui-topbar-actions #ui-freshness { flex:1 1 100%; line-height:1.25; padding:1px 0; }
+  .ui-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; margin-bottom:6px; }
+  .ui-tabs button { min-width:0; width:100%; padding:8px 2px; font-size:.78rem; }
+  .ui-tools-disclosure { margin:4px 0 0; }
+  .ui-tools-disclosure > summary { min-height:44px; display:list-item; padding:12px 4px; font-size:.88rem; }
+  .ui-tools-disclosure[open] .ui-resource-actions { margin-top:0; }
+  .ui-resource-header { padding-bottom:8px; }
+  #ui-title { margin-bottom:6px; }
+  #ui-meta { gap:4px 9px; line-height:1.4; }
+  .semantic-presentation { padding:15px 15px; }
+  .semantic-stack { gap:7px; }
+  .semantic-metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+  .semantic-metric-grid .semantic-value { font-size:1.35rem; }
+}
+@media (max-width:350px) {
+  .semantic-presentation { padding:12px 11px; }
+  .ui-tabs button { font-size:.74rem; }
+}
+.ui-relationships { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:8px 0 2px; color:var(--muted); font-size:.85rem; }
+.ui-relationships > :is(h2,h3) { font-size:.88rem; color:var(--ink); }
+.ui-relationships :is(ul,ol) { display:flex; flex-wrap:wrap; gap:5px 10px; list-style:none; padding:0; margin:0; }
+.ui-relationships p { margin:0; }
+.ui-relationships a { font-weight:600; }
+.ui-relationships button { min-height:30px; padding:4px 8px; font-size:.84rem; }
+@media (max-width:600px) { .ui-relationships button, .ui-relationships a { min-height:44px; } }
+/* Record and maintenance tools share the inspector's layout and state styles. */
+.ui-tool-panel { min-width:0; padding:10px 0; }
+.ui-tool-panel + .ui-tool-panel { border-top:1px solid var(--divider); margin-top:12px; padding-top:18px; }
+.ui-tool-panel h3 { font-size:1.13rem; margin:0 0 8px; }
+.ui-tool-panel h4 { margin:10px 0 5px; }
+.ui-tool-panel .ui-tool-panel { padding:8px 0; }
+.ui-tool-panel .ui-tool-change { padding:10px 12px; }
+.ui-tool-panel details.ui-tool-change { padding-block:0; }
+.ui-tool-controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
+.ui-tool-controls button[aria-pressed=true], .ui-tool-controls button[aria-selected=true] { color:var(--accent); border-color:var(--accent); background:var(--accent-soft); }
+.ui-tool-field { display:flex; flex-direction:column; gap:5px; margin:10px 0; }
+.ui-tool-field-label { font-weight:650; }
+.ui-tool-field > :is(input,textarea,select) { width:100%; }
+.ui-tool-field textarea { min-height:92px; }
+.ui-tool-check { display:flex; align-items:flex-start; gap:7px; padding:7px 0; }
+.ui-tool-check > input { flex-shrink:0; margin-top:2px; }
+.ui-tool-status { color:var(--muted); font-size:.9rem; margin:6px 0 8px; overflow-wrap:anywhere; }
+.ui-tool-status:empty { display:none; }
+@media (max-width:600px) {
+  .ui-tool-controls { gap:6px; }
+  .ui-tool-controls > button { min-height:44px; max-width:100%; }
+  .ui-tool-panel .ui-tool-change { padding:8px; }
+}
+.ui-tool-field > :is(input,textarea,select) { font-weight:400; }
+.ui-tool-panel fieldset { min-width:0; }
+@media (max-width:600px) {
+  .ui-tool-controls[role=group] > button { font-size:.82rem; padding-inline:8px; }
+  .ui-tool-panel .ui-tool-fields { grid-template-columns:minmax(86px,.38fr) minmax(0,1fr); }
+  .ui-tool-panel .ui-tool-fields dt,.ui-tool-panel .ui-tool-fields dd {
+    padding:7px 6px; border-bottom:1px solid var(--divider);
+  }
+}
+/* Desktop selection scroll stays within results. Search/filters remain visible
+   when an exact shared/deep-linked run is hundreds of rows down the library. */
+@media (min-width:901px) {
+  .ui-library {
+    display:flex; flex-direction:column; height:calc(100dvh - var(--bar-height));
+    overflow:hidden;
+  }
+  .ui-library-header { flex:0 1 auto; min-height:0; max-height:53%; overflow-y:auto; }
+  .ui-source-notices { flex:0 1 auto; max-height:20%; overflow-y:auto; }
+  #ui-library-status { flex:none; }
+  .ui-run-list {
+    flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain;
+    scroll-padding:4px 0; padding:2px 1px 10px;
+  }
+}
+/* Compact desktop intentionally scrolls its filter panel; on ordinary
+   laptop-height screens keep the closed filter disclosure fully visible. */
+@media (min-width:901px) and (min-height:650px) {
+  .ui-library-header { flex-shrink:0; max-height:65%; }
+}

@@ -16,7 +16,7 @@ const priority = ["primary", "context", "advanced", "diagnostic"];
 // Application-defined reading order within each priority, independent of
 // provider ordering or array position. Stable section IDs resolve ties.
 const reading = ["monitor_health", "resolve_intervention", "understand_objective",
-    "understand_finding", "evaluate_hypothesis", "compare_outcomes", "compare_trials",
+    "compare_outcomes", "understand_finding", "evaluate_hypothesis", "compare_trials",
     "observe_trend", "understand_decision", "monitor_progress", "track_workflow",
     "inspect_evidence", "inspect_artifacts", "browse_resources",
     "explore_relationships", "explore_matrix", "configure", "inspect_diagnostics"];
@@ -44,16 +44,30 @@ function validComparison(v) {
     return obj(v) && has(["comparable", "unknown", "incomparable"], v.status)
         && (v.status === "comparable" ? text(v.scope) && id(v.protocol_id) : text(v.reason));
 }
-function validObjective(v) {
-    return obj(v) && has(["maximize", "minimize", "unknown", "target"], v.kind);
+function validObjective(v, format, denominator) {
+    if (!obj(v) || !has(["maximize", "minimize", "unknown", "target"], v.kind))
+        return false;
+    if (v.kind !== "target")
+        return v.target === undefined && v.target_range === undefined;
+    if (Object.hasOwn(v, "target") === Object.hasOwn(v, "target_range"))
+        return false;
+    if (finite(v.target))
+        return validMeasurement(v.target, format, denominator);
+    return obj(v.target_range) && finite(v.target_range.min) && finite(v.target_range.max)
+        && v.target_range.min <= v.target_range.max
+        && validMeasurement(v.target_range.min, format, denominator)
+        && validMeasurement(v.target_range.max, format, denominator);
 }
 function validMeasurement(value, format, denominator) {
     if (!numeric(value) || !validFormat(format))
         return false;
+    const f = format;
+    if (denominator !== undefined && (f.kind !== "count" || !finite(denominator)
+        || !Number.isInteger(denominator) || denominator <= 0))
+        return false;
     if (value === null)
         return true;
     const n = value;
-    const f = format;
     if (f.kind === "fraction")
         return n >= 0 && n <= 1 && denominator === undefined;
     if (f.kind === "count")
@@ -86,16 +100,19 @@ function validBasicModel(m) {
         case "objective": return text(m.text);
         case "finding":
         case "hypothesis":
-            return text(m.text) && has(["proposed", "observed", "supported", "contradicted", "inconclusive", "verified", "unknown"], m.status);
-        case "decision": return text(m.text) && has(["proposed", "recorded", "approved", "rejected", "executed", "unknown"], m.status);
+            return text(m.text) && has(["proposed", "observed", "supported", "contradicted", "inconclusive", "verified", "unknown"], m.status)
+                && (!has(["supported", "contradicted", "verified"], m.status) || (Array.isArray(m.evidence_refs) && m.evidence_refs.length > 0));
+        case "decision": return text(m.text) && has(["proposed", "recorded", "approved", "rejected", "executed", "unknown"], m.status)
+            && (m.status !== "executed" || (Array.isArray(m.evidence_refs) && m.evidence_refs.length > 0));
         case "status": return text(m.label) && text(m.status);
         case "progress": return text(m.status) && (m.completed === undefined
             ? m.total === undefined && text(m.reason)
-            : finite(m.completed) && finite(m.total) && m.completed >= 0 && m.total > 0 && m.completed <= m.total);
+            : finite(m.completed) && finite(m.total) && Number.isInteger(m.completed) && Number.isInteger(m.total)
+                && m.completed >= 0 && m.total > 0 && m.completed <= m.total && (m.status !== "completed" || m.completed === m.total));
         case "intervention": return text(m.text) && text(m.status) && (m.action_refs === undefined || (array(m.action_refs, 40) && m.action_refs.every(id)));
         case "metric_comparison":
             return text(m.label) && id(m.metric_id) && (m.unit === null || text(m.unit)) &&
-                validMeasurement(m.value, m.format, m.denominator) && validObjective(m.objective) &&
+                validMeasurement(m.value, m.format, m.denominator) && validObjective(m.objective, m.format, m.denominator) &&
                 validComparison(m.comparison) && (m.value !== null || text(m.missing_reason)) &&
                 (m.baseline === undefined || (obj(m.baseline) && text(m.baseline.label) &&
                     validMeasurement(m.baseline.value, m.format, m.denominator))) &&
@@ -103,7 +120,7 @@ function validBasicModel(m) {
                     (finite(m.value) && obj(m.baseline) && finite(m.baseline.value) && text(m.unit)));
         case "comparison_table": {
             if (!validComparison(m.comparison) || !objects(m.columns, c => id(c.id) && text(c.label)
-                && validFormat(c.format) && validObjective(c.objective), 30) || !array(m.columns, 30)
+                && validFormat(c.format) && validObjective(c.objective, c.format, c.denominator), 30) || !array(m.columns, 30)
                 || duplicateIds(m.columns, "id").size)
                 return false;
             const cols = new Map(m.columns.filter(obj).map(c => [c.id, c]));
@@ -130,7 +147,8 @@ function validBasicModel(m) {
         case "resource_list": return array(m.items) && m.items.every(v => validItem(v, true));
         case "artifact_list":
         case "evidence_list": return array(m.items) && m.items.every(v => validItem(v, false));
-        case "form": return id(m.action_ref) && objects(m.fields, f => id(f.id) && text(f.label) && has(["text", "textarea", "integer", "number", "boolean", "select", "json"], f.kind), 50);
+        case "form": return id(m.action_ref) && objects(m.fields, f => id(f.id) && text(f.label) && has(["text", "textarea", "integer", "number", "boolean", "select", "json"], f.kind), 50)
+            && array(m.fields, 50) && m.fields.length > 0 && duplicateIds(m.fields, "id").size === 0;
         case "diagnostics": return objects(m.items, i => text(i.label) && (Object.hasOwn(i, "value") !== id(i.ref)));
         default: return false;
     }
@@ -217,7 +235,7 @@ export function compilePlan(input) {
         const definition = obj(a) && typeof a.kind === "string" ? actionCatalog.get(a.kind) : undefined;
         if (!definition || !obj(a) || !id(a.id) || actionDuplicates.has(a.id) || !text(a.label)
             || a.resource_ref !== input.resource.id || !has(["available", "disabled"], a.availability)
-            || (a.availability === "disabled" && !text(a.disabled_reason))
+            || (a.availability === "disabled" ? !text(a.disabled_reason) : a.disabled_reason !== undefined)
             || (definition.confirmation_required && a.confirmation !== true)) {
             issues.push({ id: obj(a) && id(a.id) ? a.id : null, reason: "Unsupported or unscoped action." });
             continue;
@@ -252,7 +270,7 @@ export function compilePlan(input) {
             || (m.type === "timeline" && m.events.some(e => e.ref !== undefined && !items.has(e.ref)))
             || (m.type === "diagnostics" && m.items.some(i => i.ref !== undefined && !items.has(i.ref)))
             || (m.type === "intervention" && m.action_refs?.some(ref => !actions.has(ref)))
-            || (m.type === "form" && !actions.has(m.action_ref));
+            || (m.type === "form" && actions.get(m.action_ref)?.input_ref !== m.id);
         if (bad) {
             models.delete(m.id);
             issues.push({ id: m.id, reason: "Referenced evidence or action is unavailable." });
@@ -279,7 +297,14 @@ export function compilePlan(input) {
             issues.push({ id: section.id, reason: "An ordered comparable series is required for a line view." });
             continue;
         }
-        sections.push({ section: section, model });
+        const declared = section;
+        // Application policy owns visibility of critical evidence limitations and
+        // required interventions, even if provider metadata requests disclosure.
+        // This is a layout override, not a change to the source status or model.
+        const urgent = (model.type === "status" && ["failed", "blocked", "partial", "unavailable", "error", "stopped", "cancelled", "stale"].includes(model.status))
+            || (model.type === "intervention" && model.status === "required");
+        const effective = urgent ? { ...declared, priority: "primary", disclosure: "default" } : declared;
+        sections.push({ section: effective, model });
     }
     sections.sort((a, b) => priority.indexOf(a.section.priority) - priority.indexOf(b.section.priority)
         || (a.section.disclosure === "default" ? 0 : 1) - (b.section.disclosure === "default" ? 0 : 1)

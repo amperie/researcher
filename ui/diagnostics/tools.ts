@@ -3,7 +3,9 @@ import type {
   OriginalResponse, ResourceLink, ResourceRequest, ResourceResponse, ResourceScope,
 } from "../contracts/host.js";
 import type { SemanticEvidenceItem } from "../contracts/generated.js";
-import { ApiError } from "../api/client.js";
+import { ApiError, type api as HostApi } from "../api/client.js";
+import { recordInspector } from "./record.js";
+import { archiveAskPanel, systemPanel } from "./management.js";
 import { artifactPanel, button, changesPanel, el, jsonPanel, note, selectedStage, statePanel } from "./evidence.js";
 
 export interface ToolContext {
@@ -11,7 +13,7 @@ export interface ToolContext {
   response: ResourceResponse;
 }
 
-export interface ToolApi {
+export interface ToolApi extends Pick<typeof HostApi, "recordBundle" | "saveHandoff" | "saveSeed" | "askArchive" | "devices" | "diagnostics" | "scanOrphans" | "deleteOrphans"> {
   artifact(request: ResourceRequest, revision: string, ref: string, signal?: AbortSignal): Promise<unknown>;
   original(scope: ResourceScope, signal?: AbortSignal): Promise<OriginalResponse>;
 }
@@ -19,6 +21,7 @@ export interface ToolApi {
 export interface ToolCallbacks {
   openLink(link: ResourceLink): void | Promise<void>;
   showStatus?(message: string): void;
+  writePending?(pending: boolean): void;
 }
 
 export type OriginalMode = "original" | "changes" | "state";
@@ -104,9 +107,11 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
   let controller: AbortController | undefined;
   let origin: HTMLElement | null = null;
   let body: HTMLElement;
+  let writePending = false;
 
   function invalidate() {
     epoch += 1;
+    writePending = false;
     controller?.abort();
     controller = undefined;
   }
@@ -114,6 +119,13 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
   function restoreFocus() {
     if (origin?.isConnected) origin.focus({ preventScroll: true });
     origin = null;
+  }
+
+  function warnPendingNavigation(){
+    if(writePending&&!body.querySelector(".ui-write-pending-warning")){
+      const warning=status("A write is still pending. Wait for its result before navigating away.");
+      warning.classList.add("ui-write-pending-warning");body.prepend(warning);
+    }
   }
 
   function close() {
@@ -124,7 +136,7 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
 
   dialog.addEventListener("cancel", event => {
     event.preventDefault();
-    close();
+    if (!writePending) close();
   });
   // Covers programmatic close outside this controller without a stale update.
   dialog.addEventListener("close", () => {
@@ -142,7 +154,8 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
     heading.id = "ui-tool-title";
     heading.tabIndex = -1;
     const header = el("header", undefined, "ui-tool-header");
-    header.append(heading, button("Close", close, "ui-tool-close"));
+    const dismiss = button("Close", () => { if (!writePending) close(); }, "ui-tool-close");
+    header.append(heading, dismiss);
     body = el("section", undefined, "ui-tool-body");
     dialog.replaceChildren(header, body);
     dialog.setAttribute("aria-labelledby", heading.id);
@@ -153,7 +166,8 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
     }
     if (!dialog.open) dialog.showModal();
     heading.focus({ preventScroll: true });
-    return { signal, active: () => epoch === current && dialog.open && !signal.aborted };
+    const active = () => epoch === current && dialog.open && !signal.aborted;
+    return { signal, active, busy: (value: boolean) => { if (active()) { writePending = value; dismiss.disabled = value; callbacks.writePending?.(value); if(!value)body.querySelector(".ui-write-pending-warning")?.remove(); } } };
   }
 
   function status(message: string) {
@@ -236,5 +250,47 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
     }
   }
 
-  return { close, openArtifact, openOriginal };
+  async function openRecord(context: ToolContext) {
+    const session = begin("Saved record inspector", context);
+    if (!validateContext(context) || context.request.scope.source !== "record") {
+      body.append(status("A verified saved record is required.")); return;
+    }
+    const scope = context.request.scope;
+    const pending = status("Loading saved record and backend projections…");
+    body.append(pending);
+    try {
+      const data = await api.recordBundle(scope, session.signal);
+      if (!session.active()) return;
+      pending.remove();
+      body.append(recordInspector(data, {
+        ...session,
+        saveHandoff: edit => api.saveHandoff(scope, edit, session.signal),
+        saveSeed: edit => api.saveSeed(scope, edit, session.signal),
+      }));
+    } catch (error) {
+      if (!session.active()) return;
+      pending.textContent = "Saved record unavailable. " + (error instanceof Error ? error.message : "");
+      if (!pending.isConnected) body.append(pending);
+      body.append(button("Retry", () => { void openRecord(context); }));
+    }
+  }
+  function openSystem() {
+    const session = begin("System and storage");
+    body.append(systemPanel({
+      ...session, devices: () => api.devices(session.signal), diagnostics: () => api.diagnostics(session.signal),
+      scan: () => api.scanOrphans(session.signal), delete: confirm => api.deleteOrphans(confirm, session.signal),
+    }));
+  }
+  function openAsk(context: ToolContext) {
+    const session = begin("Ask archive", context);
+    if (!validateContext(context) || context.request.scope.source !== "archive") {
+      body.append(status("Ask requires a verified archive.")); return;
+    }
+    const scope = context.request.scope;
+    body.append(archiveAskPanel(scope, context.response.selection, {
+      ...session, ask: question => api.askArchive(scope, question, session.signal),
+      navigate: link => { close(); return callbacks.openLink(link); },
+    }));
+  }
+  return { close, hasPendingWrite:()=>writePending, warnPendingNavigation, openArtifact, openOriginal, openRecord, openSystem, openAsk };
 }

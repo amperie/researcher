@@ -428,12 +428,14 @@ def _native_links(plugin, scope: ResourceScope, document: dict) -> list[dict]:
             except HTTPException:
                 continue
             remember(row["id"], {"ref": row["id"], "kind": "resource", "scope": parent.public()})
-            for trial in row.get("trials", []) or []:
+            raw_trials = row.get("trials")
+            for trial in raw_trials if isinstance(raw_trials, list) else []:
                 if not isinstance(trial, dict):
                     continue
                 ref = trial.get("id")
                 li, si = trial.get("loop"), trial.get("step")
-                if isinstance(ref, str) and type(li) is int and type(si) is int and min(li, si) >= 0:
+                if (isinstance(ref, str) and type(li) is int and type(si) is int
+                        and min(li, si) >= 0 and max(li, si) <= 9_007_199_254_740_991):
                     remember(ref, {"ref": ref, "kind": "stage", "scope": parent.public(), "loop": li, "step": si})
         links.extend(v[0] for v in candidates.values() if len(v) == 1)
     except (TimeoutExpired, RuntimeError, OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
@@ -495,6 +497,30 @@ def _native(plugin, scope: ResourceScope, view: View) -> dict:
     if cache_key is not None:
         _cache.put(cache_key, compiled)
     return compiled
+
+
+def _record_link_candidates(detail: dict | None, scope: ResourceScope) -> list[dict]:
+    """Preserve legacy explicit saved-record links without authorizing a write.
+
+    The client also verifies the exact profile+ID against the independent
+    record listing. We never infer a link from a title or experiment ID.
+    """
+    if scope.source == "record" or not isinstance(detail, dict):
+        return []
+    profile, ids = detail.get("profile"), detail.get("record_ids")
+    if not isinstance(profile, str) or not isinstance(ids, list):
+        return []
+    candidates, seen = [], set()
+    for key in ids[:500]:
+        if not isinstance(key, str) or key in seen:
+            continue
+        try:
+            target = ResourceScope("record", key, profile=profile)
+        except HTTPException:
+            continue
+        candidates.append(target.public())
+        seen.add(key)
+    return candidates
 
 
 def _build(request: Request, scope: ResourceScope, view: View, loop: int | None, step: int | None, *, resolve_links: bool = True) -> tuple[dict, dict, Any]:
@@ -601,6 +627,7 @@ def _build(request: Request, scope: ResourceScope, view: View, loop: int | None,
         "selection": selection,
         "legacy_link": _legacy_link(scope, view, selection),
         "links": links,
+        "record_links": _record_link_candidates(detail, scope),
         "original_evidence_available": detail is not None,
     }
     return _bounded(response, MAX_DETAIL_BYTES, "Presentation exceeds the response limit"), artifacts, plugin
@@ -677,11 +704,19 @@ def _listed(item: dict, scope: ResourceScope) -> dict:
         "legacy": item,
     }
     trials = []
-    for trial in item.get("trials", []) or []:
+    raw_trials = item.get("trials")
+    seen_trials = set()
+    for trial in raw_trials if isinstance(raw_trials, list) else []:
         if not isinstance(trial, dict):
             continue
-        if not isinstance(trial.get("id"), str) or not isinstance(trial.get("loop"), int) or not isinstance(trial.get("step"), int):
+        if (not _segment(trial.get("id")) or type(trial.get("loop")) is not int
+                or type(trial.get("step")) is not int or min(trial["loop"], trial["step"]) < 0
+                or max(trial["loop"], trial["step"]) > 9_007_199_254_740_991):
             continue
+        child_id = (trial["id"], trial["loop"], trial["step"])
+        if child_id in seen_trials:
+            continue
+        seen_trials.add(child_id)
         trials.append({
             **scope.public(),
             "id": "trial-" + _digest([scope.id, trial["id"], trial["loop"], trial["step"]]),

@@ -34,6 +34,7 @@ def main():
     p.add_argument("file", type=Path)
     p.add_argument("--resource-id", help="Assert the expected local resource identifier")
     p.add_argument("--view", help="Assert the requested view identifier")
+    p.add_argument("--resource-kind", help="Assert the expected semantic resource kind")
     args = parser.parse_args()
     try:
         match args.command:
@@ -69,7 +70,7 @@ def main():
                 output = semantic_fixtures()
             case "semantic":
                 from .semantic import validate_semantic
-                validate_semantic(FileStore.load(args.file), resource_id=args.resource_id, view=args.view)
+                validate_semantic(FileStore.load(args.file), resource_id=args.resource_id, view=args.view, resource_kind=args.resource_kind)
                 output = {"valid": True}
         print(json.dumps(output, default=str, indent=2, ensure_ascii=True))
     except (OSError, ValueError, RuntimeError, TypeError) as exc:

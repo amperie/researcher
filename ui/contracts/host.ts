@@ -55,13 +55,6 @@ export interface ResourceLink {
   loop?: number;
   step?: number;
 }
-export interface ResourceLink {
-  ref: string;
-  kind: "stage" | "resource";
-  scope: ResourceScope;
-  loop?: number;
-  step?: number;
-}
 export interface ResourceResponse {
   scope: ResourceScope;
   presentation: PresentationEnvelope;
@@ -73,6 +66,7 @@ export interface ResourceResponse {
   selection: WorkflowSelection;
   legacy_link: string;
   links: ResourceLink[];
+  record_links?: ResourceScope[];
   original_evidence_available: boolean;
 }
 export interface OriginalResponse { scope: ResourceScope; detail: Record<string, unknown> }

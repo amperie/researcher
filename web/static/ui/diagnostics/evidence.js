@@ -38,7 +38,10 @@ function json(value) {
 export function rawJSON(value, previewChars = PREVIEW_CHARS) {
     const result = el("div", undefined, "ui-tool-json");
     const encoded = json(value);
-    result.append(el("pre", encoded.slice(0, previewChars), "ui-json-pre"));
+    const preview = el("pre", encoded.slice(0, previewChars), "ui-json-pre");
+    preview.tabIndex = 0;
+    preview.setAttribute("aria-label", "JSON preview");
+    result.append(preview);
     if (encoded.length > previewChars) {
         result.append(note("Preview shortened for readability. Download JSON to inspect the complete response."));
     }

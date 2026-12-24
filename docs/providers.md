@@ -74,7 +74,7 @@ Files have name and either inline value or an opaque handle. Match a metric's ke
 
 ## AI-authored extension checklist
 
-Read [the SDK quickstart and contract reference](sdk.md). The installed `researcher/schemas/` directory defines v1 authoring request/response, manifest, and campaign syntax. `validate_provider(path, required_methods=...)` validates capabilities, `inspect_campaign(path, strict=True)` validates all references without execution. Validate before submitting a campaign. `Plugin.supports()` and `ProviderManifest.supports()` discover methods without launching a provider. Implement only the declared and necessary capabilities. Never edit the framework just to add a domain-specific operation; use a separate manifest and a campaign step. Keep `_view` transient and presentation-only; keep large objects out of wire state; store evidence in provider-owned keys, never alter checkpoint or lifecycle fields. A local adapter should return a patch, never mutate the input. Strictly separate computation (provider), orchestration (framework), and presentation data (Explorer). Existing extension UI contract is unchanged; arbitrary custom UI registration remains deferred.
+Read [the SDK quickstart and contract reference](sdk.md). The installed `researcher/schemas/` directory defines v1 authoring request/response, manifest, and campaign syntax. `validate_provider(path, required_methods=...)` validates capabilities, `inspect_campaign(path, strict=True)` validates all references without execution. Validate before submitting a campaign. `Plugin.supports()` and `ProviderManifest.supports()` discover methods without launching a provider. Implement only the declared and necessary capabilities. Never edit the framework just to add a domain-specific operation; use a separate manifest and a campaign step. Keep `_view` transient and presentation-only; keep large objects out of wire state; store evidence in provider-owned keys, never alter checkpoint or lifecycle fields. A local adapter should return a patch, never mutate the input. Strictly separate computation (provider), orchestration (framework), and presentation data (Explorer). The existing extension UI contract is unchanged; optional native semantic presentation is additive. Arbitrary custom UI registration is unsupported. See [semantic presentation](extensibility/semantic-presentation.md) and the [normative UX specification](ux-engineering.md).
 
 ## Profile-scoped custom graph stages (opt-in)
 
@@ -100,7 +100,7 @@ The declared method gets standard `researcher/1` envelope with `params.state` co
 
 Custom stages create a verified `runs/<run_id>/after_run_start.json` before provider invocation. For failure recovery, pass that or a verified predecessor checkpoint to the existing explicit `--resume-snapshot` option with the appropriate `--start-node`. Each stage journals its result in `runs/<origin_run_id>/extension_journals/<stage_id>.db` and retains the origin across resumptions. Same-input committed results are reused; changed inputs or ambiguous effects require reconciliation. Do not start a fresh logical run as a substitute for recovery. Inspect uncertain journal reservations using the SDK journal inspection helpers; reconcile outcomes explicitly. A custom provider receives a stable idempotency key but must implement idempotency for external effects; the framework cannot guarantee exactly-once remote effects.
 
-Discover declaration syntax via `researcher.schema("stage-v1")`. `main.py --profile NAME --list-nodes` lists validated profile stages. Main graph invocation runs them like built-ins. The standalone `run_node.py` manual harness continues to address built-in nodes only. Current Explorer renders extension evidence via its existing record/state data surface; no custom frontend component API is added in this phase.
+Discover declaration syntax via `researcher.schema("stage-v1")`. `main.py --profile NAME --list-nodes` lists validated profile stages. Main graph invocation runs them like built-ins. The standalone `run_node.py` manual harness continues to address built-in nodes only. The compatibility adapter renders existing record/state evidence; external stage authors may use the documented evidence hints, and Explorer providers may optionally declare native semantic presentations. No provider-specific frontend component API is supported.
 
 ### Optional stage policy and deterministic guards
 
@@ -160,3 +160,33 @@ and opt-in [view validation](extensibility/presentation.md). A manifest with
 `"view_contract":"researcher/view/1"` enables strict checks on returned
 `_view`, queue result presentation, and direct Explorer step views; historical
 manifests without that field keep their permissive v1 behavior.
+
+## Optional native semantic Explorer presentation
+
+No migration is required for existing providers. Retain all legacy methods,
+resource IDs, response shapes and the outer `researcher/1` wire protocol.
+The optional manifest capability is additive:
+
+```json
+{
+  "api": "researcher/1",
+  "command": ["{python}", "worker.py"],
+  "methods": ["explorer.runs", "explorer.detail", "explorer.artifact", "explorer.presentation"],
+  "presentation_versions": ["researcher.presentation/1"]
+}
+```
+
+`explorer.presentation(key, view)` receives the provider-local resource key
+and one view from overview, workflow, evidence, diagnostics. Return a pure
+`researcher.presentation/1` declaration with exact resource identity and
+declared evidence; no mutation, execution, model call, custom DOM or arbitrary
+URL. Host capability discovery negotiates explicitly declared versions.
+Malformed native sections fail locally; unsupported native roots fall back to
+existing detail when available. Host scope, not a provider declaration, controls
+all actions and artifact retrieval.
+
+Read the [semantic authoring guide](extensibility/semantic-presentation.md),
+[component catalog](../researcher/semantic-catalog-v1.json),
+[versioned schema](../researcher/schemas/semantic-presentation-v1.json),
+and use the [standalone semantic starter](../examples/extensions/semantic/README.md).
+No plugin can register its own renderer outside the normative extension process.

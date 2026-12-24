@@ -1,7 +1,10 @@
-# Present evidence in the current Explorer
+# Legacy evidence hints for Explorer
 
-The frontend is intentionally unchanged in this session. Use only its supported
-data contract. There is no custom JavaScript, HTML, DOM, route or widget
+This is the backward-compatible legacy data contract. Existing providers and
+historical journals continue to work without modification in both workspaces.
+For richer optional native presentation, use [semantic presentation v1](semantic-presentation.md)
+under the [normative UX specification](../ux-engineering.md). Use only the
+published data contracts. There is no custom JavaScript, HTML, DOM, route or widget
 registration. The shell owns navigation, layout, state, artifact access and
 status; a domain provider owns the data and presentation hints for its own
 results. This is a functional boundary, not an authentication system.

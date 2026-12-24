@@ -384,6 +384,118 @@ def _selected_metrics(builder, step, li, si):
                         objective=info.get("objective"))
 
 
+def _recorded_metric_table(builder, entries, li):
+    """Retain same-loop observations previously shown as an Explorer trend.
+
+    Legacy hints name a series, ratio/display unit, and optional trend flag;
+    they do not establish a common evaluation protocol or optimization
+    direction. Even if labels/denominators agree, display values only, never
+    infer a line, relative change or comparable baseline.
+    """
+    observations = []
+    for _, si, _, step in (entry for entry in entries if entry[0] == li):
+        metrics = _mapping(step.get("metrics"))
+        if not metrics:
+            continue
+        observations.append((si, step, metrics))
+    if len(observations) < 2:
+        return
+    observations = builder.cap(observations)
+    definitions = {}
+    rows = []
+    refs = []
+    for si, step, metrics in observations:
+        hints = _mapping(step.get("presentation"))
+        columns = _mapping(hints.get("columns"))
+        total = step.get("total")
+        raw_unit = hints.get("unit")
+        unit = _text(raw_unit) if isinstance(raw_unit,str) and len(raw_unit)<=80 else None
+        unit = unit or None
+        if len(metrics)>100:
+            builder.omitted=True
+            metrics = dict(list(metrics.items())[:100])
+        # Explicit aliases are legitimate; two keys in a single step bearing
+        # the same alias must remain separate, not silently overwrite a value.
+        names = {}
+        for key in metrics:
+            alias = _mapping(columns.get(key)).get("series")
+            names[key] = alias if isinstance(alias,str) and alias.strip() and len(alias)<=160 else str(key)
+        counts = {}
+        for name in names.values():
+            counts[name] = counts.get(name, 0) + 1
+        values = {}
+        for key, value in metrics.items():
+            name = names[key]
+            grouping = (name, str(key) if counts[name]>1 else "")
+            column = _mapping(columns.get(key))
+            numeric = value if _finite(value) else None
+            denominator = None
+            fmt = "decimal"
+            if type(total) is int and 0 < total <= 2**53-1 and (numeric is None or type(numeric) is int and 0 <= numeric <= total):
+                denominator = total
+                fmt = "count"
+            elif hints.get("format")=="ratio" and (numeric is None or 0<=numeric<=1):
+                fmt = "fraction"
+            signature = (grouping, fmt, denominator, unit)
+            if signature not in definitions:
+                label = _label(column.get("label") or name)
+                # Distinct representations remain distinct columns. Do not
+                # combine counts of different sample sizes into one series.
+                if denominator is not None:
+                    label = _label(label + f" (total {denominator})")
+                elif fmt == "fraction":
+                    label = _label(label + " (ratio)")
+                definitions[signature] = {
+                    "id": _id("column", builder.scope_id, li, signature),
+                    "label": label, "unit": unit, "format": {"kind":fmt},
+                    "objective": {"kind":"unknown"},
+                    **({"denominator":denominator} if denominator is not None else {}),
+                }
+            values[signature] = numeric
+        title = _label(step.get("title") or step.get("stage"), "Saved stage")
+        trend = hints.get("trend")
+        excluded = trend is False or (trend is None and step.get("stage") in ("reference", "collect-smoke"))
+        row_label = _label(f"Step {si+1} · {title}" + (" · excluded from legacy trend" if excluded else ""))
+        ref = _id("ref", builder.scope_id, "metric-table-stage", li, si)
+        # Selection-only reference. No artificial file handle or payload.
+        refs.append({"ref":ref,"label":_label("Open " + row_label),"kind":"stage_selection",
+                     "availability":"available","description":"Navigate to this exact saved stage."})
+        builder.selections[ref] = _location(li, si)
+        rows.append((si,row_label,_status(step.get("status")),ref,values))
+    if not definitions:
+        return
+    if not builder.model("evidence_list","inspect_evidence",token=("metric-table-refs",li),
+                         priority="advanced",disclosure="on_demand",items=refs):
+        return
+    signatures = list(definitions)
+    # Avoid oversized tables; every column uses the exact representation
+    # declared in that stage and every missing cell is explicit. Remaining
+    # overflow is flagged by the existing bounded projection policy.
+    for start in range(0,len(signatures),12):
+        batch = signatures[start:start+12]
+        table_rows = []
+        for si,label,status,ref,values in rows:
+            if not any(sig in values for sig in batch):
+                continue
+            cells = []
+            for sig in batch:
+                value = values.get(sig)
+                cell = {"column_id":definitions[sig]["id"],"value":value}
+                if value is None:
+                    cell["missing_reason"] = ("The recorded metric is missing or nonnumeric." if sig in values
+                                              else "This metric representation was not recorded at this stage.")
+                cells.append(cell)
+            table_rows.append({"id":_id("row",builder.scope_id,li,si),"label":label,
+                               "status":status,"values":cells,"evidence_refs":[ref]})
+        if table_rows:
+            if not builder.model("comparison_table","compare_trials",token=("recorded-metrics",li,start),
+                             priority="context",disclosure="default" if start==0 else "on_demand",
+                             columns=[definitions[sig] for sig in batch],rows=table_rows,
+                             comparison={"status":"unknown","reason":"Legacy evidence does not establish a shared evaluation protocol or optimization direction."},
+                             description="Recorded values across saved steps in this loop. Distinct formats and denominators are separate columns. Use the exact stage links to inspect the evidence; this is not a scientific trend or ranked comparison."):
+                break
+
+
 def _step_evidence(builder, step, li, si, previous=None):
     location = _location(li, si)
     state = _mapping(step.get("state"))
@@ -399,6 +511,15 @@ def _step_evidence(builder, step, li, si, previous=None):
     if "events" in state:
         evidence.append(builder.item("Execution events", token=("events", li, si),
                                      value=state["events"], location=location))
+    # Legacy settings disclosure and the fallback recorded-fields panel
+    # previously shown inline must remain accessible as exact saved evidence.
+    settings = _text(_mapping(step.get("presentation")).get("settings"))
+    if settings and state:
+        evidence.append(builder.item(settings, token=("settings",li,si),value=state,
+                                     description="Saved settings and recorded fields.",location=location))
+    elif state and not evidence and not step.get("total") and not _array(step.get("files")):
+        evidence.append(builder.item("Recorded fields",token=("recorded-fields",li,si),
+                                     value=state,description="Saved stage fields.",location=location))
     original_names = {}
     for index, file in enumerate(builder.cap(_array(step.get("files")))):
         if not isinstance(file, dict):
@@ -493,6 +614,7 @@ def _run(builder, detail, entries, selected, *, default_selection=False):
                           status="unknown" if status in ("failed","blocked","pending","queued","running","unknown","unavailable") else "observed",
                           limitations=["Recorded legacy summary; not independent verification of a scientific claim."])
         _selected_metrics(builder, step, li, si)
+        _recorded_metric_table(builder, entries, li)
         decision = _mapping(output.get("decision") or output.get("director_decision") or
                             (state.get("director_decision") if step.get("stage")=="director" else None))
         if text := _text(decision.get("direction") or decision.get("action")):

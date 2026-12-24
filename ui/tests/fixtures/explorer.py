@@ -8,15 +8,21 @@ MODE = sys.argv[1]
 KEY = "heldout-trial" if MODE == "legacy" else "trial-12"
 TITLES = {"legacy": "Historical weigh station observations", "catalog": "Synthetic semantic component gallery",
           "partial": "Moisture calibration — malformed optional section", "bad-root": "Legacy fallback — incompatible presentation",
-          "missing": "Historical missing predictions artifact"}
+          "missing": "Historical missing predictions artifact",
+          "many": "Synthetic batch observations", "empty": "Synthetic empty evidence"}
 TITLE = TITLES[MODE]
 
 
 def row(key=KEY, title=TITLE):
-    return {"id": key, "title": title, "kind": "Study", "profile": f"{MODE} fixture", "status": "recorded", "last": "2026-01-02T12:00:00+00:00", "count": 1}
+    result = {"id": key, "title": title, "kind": "Study", "profile": f"{MODE} fixture", "status": "recorded", "last": "2026-01-02T12:00:00+00:00", "count": 1}
+    if MODE == "legacy":
+        result["external"] = [{"role": "review", "archive": "fixture-archive", "profile": "calibration-fixture"}]
+    return result
 
 
-def detail():
+def detail(key=KEY):
+    if MODE == "empty":
+        return {"id": key, "title": TITLE, "profile": "empty fixture", "loops": []}
     steps = [{"title": "Reference measurement", "stage": "reference", "status": "recorded", "date": "2026-01-01T12:00:00+00:00", "source": "Synthetic historical record",
               "summary": "Exact stored value; units and comparison protocol were not captured.", "metrics": {"weight": 8}, "presentation": {"trend": False}, "state": {"weight": 8, "revision": 1}, "output": {"measured": 8}},
              {"title": "Sample evaluation", "stage": "evaluate", "status": "recorded", "date": "2026-01-02T12:00:00+00:00", "source": "Synthetic historical record",
@@ -24,7 +30,7 @@ def detail():
               "presentation": {"title": "Recorded count", "columns": {"correct": {"label": "Correct predictions", "description": "Two recorded correct out of three", "file": "Predictions"}}},
               "state": {"weight": 9, "revision": 2}, "output": {"evaluation": "Synthetic"},
               "files": [{"name": "Predictions", "kind": "predictions", "handle": "predictions"}]}]
-    return {"id": KEY, "title": TITLE, "profile": f"{MODE} fixture", "loops": [{"title": "Saved measurements", "steps": steps}]}
+    return {"id": key, "title": (f"Batch observation {key.split('-')[-1]}" if MODE == "many" else TITLE), "profile": f"{MODE} fixture", "loops": [{"title": "Saved measurements", "steps": steps}]}
 
 
 def native(view):
@@ -42,11 +48,16 @@ def native(view):
 def dispatch(req):
     method, params = req["method"], req["params"]
     if method == "explorer.runs":
-        return {"runs": [] if params.get("live") else [row()]}
-    if params.get("key") != KEY:
+        if params.get("live"):
+            return {"runs": []}
+        if MODE == "many":
+            return {"runs": [row(f"batch-{i:03}", f"Batch observation {i:03}") for i in range(1, 81)]}
+        return {"runs": [row()]}
+    key = params.get("key")
+    if key != KEY and not (MODE == "many" and isinstance(key, str) and key in {f"batch-{i:03}" for i in range(1, 81)}):
         raise ValueError("unknown fixture key")
     if method == "explorer.detail":
-        return detail()
+        return detail(key)
     if method == "explorer.presentation":
         return native(params["view"])
     if method == "explorer.artifact":

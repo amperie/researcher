@@ -29,3 +29,26 @@ and their pending projections reconciled before rollback. Reproducibility
 strict mode and durable artifact spool are opt-in. Use the [extension
 authoring index](extensibility/index.md), run old fixtures and new negative
 cases in CI, and maintain the dependency-free base SDK.
+
+## Semantic workspace rollout
+
+The opt-in `/ui` application consumes the independent
+`researcher.presentation/1` contract through a scoped host adapter. The original
+`/` UI, public REST paths, provider transport `researcher/1`, and legacy
+`researcher/view/1` remain usable. Existing plugins and stored journals require
+no conversion. Opening a presentation never launches research, changes saved
+science, or invokes Ask. Legacy hints are rendered from actual saved evidence;
+unknown protocol/direction/comparability is not assumed to rank outcomes.
+
+Opt into richer native presentations only via explicit manifest capability
+discovery, strict public contract validation, and existing registered models.
+Use the [normative UX specification](ux-engineering.md),
+[authoring guide](extensibility/semantic-presentation.md), and
+[Explorer verification instructions](../web/README.md). Provider declarations
+do not authorize writes or arbitrary frontend code. User-triggered record
+and maintenance operations use the existing application services.
+
+Rolling back this UI requires no data migration: navigate to `/` and use its
+existing routes. Do not switch the default until the documented test and
+independent UX gates are satisfied. External integrations that are unavailable
+in the test environment remain unverified.

@@ -27,6 +27,8 @@ method=r["method"]
 p=r["params"]
 if method=="explorer.runs":
     out={"runs":[{"id":d["key"],"title":d["title"],"profile":"synthetic","status":"recorded","last":"2026-01-01","kind":"Trial","trials":[{"id":"sub","loop":0,"step":0,"title":"Trial child"}]}],"alerts":[]}
+    if d.get("malformed_child_collection"):
+        out["runs"].insert(0,{"id":"bad-collection","title":"Malformed unrelated row","kind":"Trial","trials":42})
     if d.get("ambiguous"):
         out["runs"].append({"id":"sub","title":"Duplicate child","profile":"synthetic","status":"recorded","last":"2026-01-01","kind":"Trial"})
     if d.get("truncated_listing"):
@@ -325,6 +327,9 @@ def test_native_resource_list_links_verified_same_provider(tmp_path,monkeypatch)
         assert links[KEY]["scope"]["id"]==r["scope"]["id"]
         assert links["sub"]["kind"]=="stage" and links["sub"]["scope"]["id"]==r["scope"]["id"]
         assert "foreign" not in links
+        update(a,malformed_child_collection=True)
+        r=read(c,request_scope())
+        assert "sub" in {link["ref"] for link in r["links"]}
         update(a,ambiguous=True)
         r=read(c,request_scope())
         assert "sub" not in {link["ref"] for link in r["links"]}
@@ -442,3 +447,38 @@ def test_projection_cache_eviction_copies_and_json_limit():
     with pytest.raises(HTTPException) as large:
         _bounded({"v":"x"*200},100,"Exceeded")
     assert large.value.status_code==413
+
+
+def test_malformed_nested_trials_do_not_invent_or_discard_good_resource(tmp_path, monkeypatch):
+    configure(monkeypatch, tmp_path)
+    good = {"id": "provider0~trial", "loop": 0, "step": 1, "title": "Good child"}
+    rows = [
+        {"id": "provider0~a", "namespace": "provider0~", "title": "Malformed collection", "trials": 42},
+        {"id": "provider0~b", "namespace": "provider0~", "title": "Mixed collection",
+         "trials": [good, good, {**good, "id": "negative", "loop": -1},
+                    {**good, "id": "bool", "step": True}, {**good, "id": "huge", "step": 2**53},
+                    {**good, "id": "a/b"}, "not an object"]},
+    ]
+    monkeypatch.setattr(progress, "runs", lambda **_: {"runs": rows, "alerts": []})
+    with TestClient(app) as c:
+        raw = c.get(API + "/resources")
+        assert raw.status_code == 200, raw.text
+        doc = raw.json()
+        assert [r["key"] for r in doc["runs"]] == ["a", "b"]
+        assert doc["runs"][0]["trials"] == []
+        assert [t["legacy_id"] for t in doc["runs"][1]["trials"]] == ["provider0~trial"]
+
+
+def test_record_link_candidates_are_explicit_scope_bound_and_bounded():
+    from web.ui_api import ResourceScope, _record_link_candidates
+    scope = ResourceScope("provider", "trial", namespace="provider0")
+    assert _record_link_candidates(None, scope) == []
+    assert _record_link_candidates({"record_ids": ["alpha"]}, scope) == []
+    assert _record_link_candidates({"profile": "alpha", "record_ids": "record"}, scope) == []
+    assert _record_link_candidates({"profile": "alpha", "record_ids": ["x"]},
+                                   ResourceScope("record", "y", profile="alpha")) == []
+    assert _record_link_candidates({"profile": "wrong/profile", "record_ids": ["x"]}, scope) == []
+    detail = {"profile": "alpha", "record_ids": ["x", "x", 3, "../y", "z", ".", "a/b"]}
+    candidates = _record_link_candidates(detail, scope)
+    assert candidates == [ResourceScope("record", k, profile="alpha").public() for k in ("x", "z")]
+    assert len(_record_link_candidates({"profile":"alpha","record_ids":[f"r{i}" for i in range(700)]}, scope)) == 500

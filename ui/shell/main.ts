@@ -82,6 +82,9 @@ let cap = 80;
 let closed = false;
 let oldPane: LegacyPane | undefined;
 let currentNavigationNotice = "";
+let staleDetailNotice = "";
+let revealSelected = false;
+let selectedRevealed = false;
 
 type NavigationPrefs = { all: boolean; open: Record<string, boolean> };
 function preferences(): NavigationPrefs {
@@ -102,9 +105,26 @@ function currentContext(): ToolContext | undefined {
     ? {request:currentRequest,response} : undefined;
 }
 function notice(message: string) { notices.replaceChildren(node("p","ui-alert",message)); }
+const writeMarker="researcher.semantic.pending-write.v1";
+function showInterruptedWrite(){
+  try{
+    const marker=sessionStorage.getItem(writeMarker);
+    if(!marker)return;
+    const target=el("ui-write-notice");
+    target.hidden=false;target.replaceChildren(
+      node("p","ui-alert","A prior write may have completed before this page was left. Verify the saved record or rescan storage before retrying. Previous scope: "+marker),
+      button("Dismiss write warning",()=>{target.hidden=true;try{sessionStorage.removeItem(writeMarker);}catch{/* optional storage */}}));
+  }catch{/* optional storage */}
+}
 const tools = createTools(dialog, api, {
   openLink: (link) => navigateLink(link),
   showStatus: message => notice(message),
+  writePending: pending=>{
+    try{
+      if(pending)sessionStorage.setItem(writeMarker,location.hash||"System storage");
+      else sessionStorage.removeItem(writeMarker);
+    }catch{/* optional storage */}
+  },
 });
 
 function findSelected(): LibraryEntry | undefined {
@@ -122,10 +142,9 @@ function requestFor(entry: LibraryEntry, view: SemanticView = "overview"): Resou
 }
 
 function isSelected(entry: LibraryEntry): boolean {
-  return !!currentRequest && sameScope(entry.scope,currentRequest.scope)
-    && (entry.loop !== undefined || entry.step !== undefined
-      ? entry.loop === currentRequest.loop && entry.step === currentRequest.step
-      : currentRequest.loop === undefined && currentRequest.step === undefined);
+  // An explicit stage may not have a trial row. Mark its owning run selected
+  // instead of pretending the detail is disconnected from the library.
+  return findSelected()?.id===entry.id;
 }
 
 function filters(): Filters {
@@ -235,7 +254,20 @@ function rowLink(entry: LibraryEntry): HTMLAnchorElement {
 function renderLibrary() {
   const f=filters(), filtered=anyFilter(f);
   const hits=library.entries.filter(e=>matches(e,f,library));
-  const retained = new Set(hits.slice(0,cap).map(e=>e.id));
+  const recent=hits.slice(0,cap);
+  const selected=findSelected();
+  if(!filtered&&selected&&!recent.some(entry=>entry.id===selected.id)&&hits.some(entry=>entry.id===selected.id))recent.push(selected);
+  if(revealSelected&&!selectedRevealed&&selected&&!filtered){
+    let ancestor=selected.parent;
+    while(ancestor){navPrefs.open[ancestor]=true;ancestor=library.byId.get(ancestor)?.parent;}
+    // A direct deep link overrides collapsed branch state only once. Later
+    // polling will not reopen a branch the operator explicitly collapses.
+    const root=(()=>{let item=selected;while(item.parent){const parent=library.byId.get(item.parent);if(!parent)break;item=parent;}return item;})();
+    const category=library.groups.has(root.id)||["Campaign","Research"].includes(root.row.kind)?"campaigns":
+      ["Study","Execution"].includes(root.row.kind)?"standalone":"unlinked";
+    navPrefs.open[category]=true;
+  }
+  const retained = new Set(recent.map(e=>e.id));
   if(!navPrefs.all) {
     for(const id of [...retained]){
       let p=library.byId.get(id)?.parent;
@@ -243,9 +275,11 @@ function renderLibrary() {
     }
   }
   const focused = runList.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : undefined;
-  const focusedRow=focused?.rowId, focusedBranch=focused?.branch, offset=runList.scrollTop;
+  const sidebar=el("ui-library");
+  const scrollOwner=matchMedia("(min-width: 901px)").matches?runList:sidebar;
+  const focusedRow=focused?.rowId, focusedBranch=focused?.branch, offset=scrollOwner.scrollTop;
   const parts: Node[]=[];
-  if(navPrefs.all){for(const e of hits.slice(0,cap))parts.push(rowLink(e));}
+  if(navPrefs.all){for(const e of recent)parts.push(rowLink(e));}
   else {
     function treeEntry(entry: LibraryEntry): Node | undefined {
       if(!retained.has(entry.id))return undefined;
@@ -272,24 +306,42 @@ function renderLibrary() {
     parts.push(node("p","ui-empty",message));
     if(filtered)parts.push(button("Clear filters",clearFilters));
   }
-  if(hits.length>cap)parts.push(button("Show more runs",()=>{cap+=80;renderLibrary()},"ui-show-more"));
+  if(hits.length>cap)parts.push(button("Show more runs",()=>{
+    const added=hits.slice(cap,cap+80);
+    cap+=80;renderLibrary();
+    const visible=added.map(entry=>runList.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(entry.id)}"]`))
+      .find(row=>row&&row.getClientRects().length>0);
+    (visible??runList.querySelector<HTMLElement>(".ui-show-more")??search).focus();
+  },"ui-show-more"));
   runList.replaceChildren(...parts);
   if(focusedRow)(runList.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(focusedRow)}"]`)||runList.querySelector<HTMLElement>("a[data-row-id]")||search).focus({preventScroll:true});
   else if(focusedBranch)runList.querySelector<HTMLElement>(`summary[data-branch="${CSS.escape(focusedBranch)}"]`)?.focus({preventScroll:true});
-  runList.scrollTop=offset;
+  scrollOwner.scrollTop=offset;
+  if(revealSelected&&!selectedRevealed&&selected&&!filtered&&scrollOwner.getBoundingClientRect().height>0){
+    const active=runList.querySelector<HTMLElement>("[aria-current='page']");
+    if(active){
+      const rowBounds=active.getBoundingClientRect(), bounds=scrollOwner.getBoundingClientRect();
+      if(rowBounds.top<bounds.top)scrollOwner.scrollTop+=rowBounds.top-bounds.top-10;
+      else if(rowBounds.bottom>bounds.bottom)scrollOwner.scrollTop+=rowBounds.bottom-bounds.bottom+10;
+      // Later independent listings may insert rows above the selected run.
+      selectedRevealed=![...sources.values()].some(source=>source.loading);
+    }
+  }
   const countLabel=hits.length===1?"1 run":`${hits.length} runs`;
-  el("ui-library-status").textContent = countLabel + (hits.length>cap?` (showing ${cap})`:"");
+  el("ui-library-status").textContent = countLabel + (hits.length>cap?` (showing ${recent.length})`:"");
   el("ui-tree").setAttribute("aria-pressed",String(!navPrefs.all));el("ui-all").setAttribute("aria-pressed",String(navPrefs.all));
 }
 
 function clearFilters() {
   for (const input of [search,sourceFilter,statusFilter,profileFilter,yearFilter,campaignFilter,machineFilter,metricFilter,metricMin,metricMax]) input.value="";
-  multiFilter.checked=false;cap=80;renderLibrary();el("ui-metric-note").hidden=true;
+  multiFilter.checked=false;cap=80;updateFilters();renderLibrary();el("ui-metric-note").hidden=true;
 }
 
 function readLegacy(target: RouteTarget): LibraryEntry | undefined {
   if(!target.legacyId)return undefined;
-  const candidates=library.entries.filter(e=>e.row.legacy_id===target.legacyId);
+  const namespace=target.legacyId.match(/^(provider\d+)~/)?.[1];
+  const candidates=library.entries.filter(e=>e.row.legacy_id===target.legacyId
+    && (!namespace||e.scope.source==="provider"&&e.scope.namespace===namespace));
   // Historical workspace resolver precedence is local execution/history/journal
   // before unprefixed provider. For new explicit hashes, no such ambiguity exists.
   const precedence = ["execution","history","journal","provider","archive","record"];
@@ -306,7 +358,7 @@ function considerInitial() {
     // A primary provider key may collide with a local workspace key. Wait for
     // workspace resolution before choosing an old hash; never retarget silently.
     if(sources.get("workspace")?.loading)return;
-    const legacy=readLegacy(pendingRoute);
+    const legacy=!sources.get("workspace")?.error && readLegacy(pendingRoute);
     if(legacy){
       const req=requestFor(legacy,pendingRoute.view);
       if(pendingRoute.loop!==undefined)req.loop=pendingRoute.loop;
@@ -316,8 +368,8 @@ function considerInitial() {
       return;
     }
     if(sourceSettled()){
-      const missing=pendingRoute.legacyId;pendingRoute=undefined;
-      heading.textContent="Linked run unavailable";content.replaceChildren(node("p","ui-empty",`The legacy run "${missing}" was not found. Select an available run or retry the sources.`));
+      const missing=pendingRoute.legacyId;
+      emptyWorkspace("Linked run unavailable",`The legacy run "${missing}" was not found. Select an available run or retry the sources.`);
       didInitialSelection=true;
     }
   } else if(!didInitialSelection && sourceSettled()){
@@ -345,7 +397,8 @@ async function loadSource(name: ListingSource, live: boolean, refresh = false): 
     const rows=Array.isArray(listed.runs)?listed.runs:[];
     if(live&&name==="workspace"){
       const ids=new Set(rows.map(r=>r.id));
-      s.rows=[...rows,...s.rows.filter(r=>!ids.has(r.id)&&(r.source!=="execution"||listed.alerts.length>0))];
+      const executionUnavailable=listed.alerts.includes("Execution queue unavailable");
+      s.rows=[...rows,...s.rows.filter(r=>!ids.has(r.id)&&(r.source!=="execution"||executionUnavailable))];
     }else s.rows=rows;
     s.alerts=listed.alerts.filter((v):v is string=>typeof v==="string");
     s.error="";s.updated=Date.now();
@@ -383,17 +436,41 @@ function selectedView(view: SemanticView){
   }
 }
 
+function setToolVisibility(available:boolean) {
+  el("ui-resource-actions").hidden=!available;
+  const disclosure=document.getElementById("ui-tools-disclosure") as HTMLDetailsElement|null;
+  if(disclosure)disclosure.hidden=!available;
+}
+const relationships=node("section","ui-relationships");
+relationships.id="ui-relationships";relationships.hidden=true;
+relationships.setAttribute("aria-label","Run relationships");
+el("ui-meta").after(relationships);
+let relationshipSignature="";
+function clearMetadata() {
+  el("ui-meta").replaceChildren();notices.replaceChildren();
+  relationshipSignature="";relationships.replaceChildren();relationships.hidden=true;
+  const legacy=el<HTMLAnchorElement>("ui-legacy");
+  legacy.href="/";legacy.removeAttribute("title");
+}
+function emptyWorkspace(title:string,message:string){
+  heading.textContent=title;clearMetadata();
+  content.replaceChildren(node("p","ui-empty",message));
+  el("ui-tabs").hidden=true;el("ui-stage-select").hidden=true;setToolVisibility(false);
+  main.setAttribute("aria-busy","false");setBrowsing(true);
+  renderLibrary();
+}
 function loadingView(request: ResourceRequest){
   const row=findSelected();heading.textContent=row?titleText(row):"Loading selected run…";
-  el("ui-meta").replaceChildren();notices.replaceChildren();content.replaceChildren(node("p","ui-loading","Loading presentation…"));
+  clearMetadata();content.replaceChildren(node("p","ui-loading","Loading presentation…"));
   el("ui-tabs").hidden=false;selectedView(request.view);
-  el("ui-stage-select").hidden=true;el("ui-resource-actions").hidden=true;
+  el("ui-stage-select").hidden=true;setToolVisibility(false);
   main.setAttribute("aria-busy","true");
 }
 
-function stageRequest(loop:number,step:number,view:SemanticView="overview"): ResourceRequest|undefined {
+function stageRequest(loop:number,step:number|undefined,view?:SemanticView): ResourceRequest|undefined {
   if(!currentRequest)return undefined;
-  return {scope:currentRequest.scope,view,loop,step};
+  return {scope:currentRequest.scope,view:view??(currentRequest.view==="workflow"?"overview":currentRequest.view),loop,
+    ...(step===undefined?{}:{step})};
 }
 
 function renderSelection(data:ResourceResponse,req:ResourceRequest){
@@ -407,8 +484,8 @@ function renderSelection(data:ResourceResponse,req:ResourceRequest){
   data.selection.loops.forEach((part,i)=>loop.add(new Option(`${i+1} · ${part.title||"Saved loop"}`,String(i))));
   if(li!==null)loop.value=String(li);
   loop.addEventListener("change",()=>{
-    const index=Number(loop.value);const stage=data.selection.loops[index]?.steps[0];
-    if(stage){const next=stageRequest(index,0);if(next)void navigate(next,{push:true,focus:false,restoreControl:"ui-loop"});}
+    const index=Number(loop.value);const part=data.selection.loops[index];
+    if(part){const next=stageRequest(index,part.steps.length?0:undefined);if(next)void navigate(next,{push:true,focus:false,restoreControl:"ui-loop"});}
   });
   loopLabel.append(loop);
   const stepLabel=node("label",undefined,data.selection.kind==="record_sections"?"Section":"Stage");
@@ -436,7 +513,7 @@ function linkFor(data:ResourceResponse,ref:string):ResourceLink|undefined{
 }
 
 function navigateLink(link:ResourceLink){
-  const req:ResourceRequest={scope:link.scope,view:"overview"};
+  const req:ResourceRequest={scope:link.scope,view:link.ref.startsWith("archive-citation")?"evidence":"overview"};
   if(link.kind==="stage"){
     if(link.loop===undefined||link.step===undefined)return;
     req.loop=link.loop;req.step=link.step;
@@ -482,11 +559,77 @@ function renderMetadata(data:ResourceResponse,req:ResourceRequest){
   }
   if(data.selection.kind==="record_sections")fields.push(node("span",undefined,"Saved record · section order"));
   meta.replaceChildren(...fields);
+  renderRelationships(row);
+  renderManagement(data);
 }
 
+function renderRelationships(row:LibraryEntry|undefined){
+  const all=row?library.relationships.get(row.id)||[]:[];
+  const byTarget=new Map<string,typeof all[number]>();
+  for(const rel of all){
+    const current=byTarget.get(rel.target.id);
+    if(!current||rel.external&&!current.external)byTarget.set(rel.target.id,rel);
+  }
+  const links=[...byTarget.values()];
+  const sig=JSON.stringify(links.map(({target,label,external})=>[target.id,titleText(target),label,external]));
+  if(sig===relationshipSignature)return;
+  relationshipSignature=sig;relationships.hidden=!links.length;
+  if(!links.length){relationships.replaceChildren();return;}
+  const heading=node("h2",undefined,"Related runs");
+  const items=node("ul");
+  for(const relation of links){
+    const req=requestFor(relation.target);
+    const link=node("a",undefined,relation.label+": "+titleText(relation.target));
+    link.href=resourceHref(req);link.title=sourceLabel(relation.target);
+    link.addEventListener("click",event=>{
+      if(event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+      event.preventDefault();void navigate(req,{push:true,focus:true});
+    });
+    const item=node("li");item.append(link);items.append(item);
+  }
+  const explanation=links.some(link=>link.external)?[node("p","ui-muted","External measurements are linked from stored records. A review link does not establish which implementation ran.")]:[];
+  relationships.replaceChildren(heading,...explanation,items);
+}
+function linkedRecord(data:ResourceResponse):LibraryEntry|undefined{
+  if(data.scope.source==="record")return undefined;
+  // A candidate only becomes clickable when the independent record listing
+  // verifies the same profile and ID. Do not link by names or inferred families.
+  const active=findSelected();
+  const profile=active?entryProfile(active):"";
+  if(!profile||sources.get("record")?.error)return undefined;
+  for(const candidate of data.record_links||[]){
+    if(candidate.source!=="record"||candidate.profile!==profile)continue;
+    const record=library.entries.find(row=>sameScope(row.scope,candidate)&&row.scope.id===candidate.id&&!row.row.legacy.read_only);
+    if(record)return record;
+  }
+  return undefined;
+}
+function renderManagement(data:ResourceResponse){
+  const record=el<HTMLButtonElement>("ui-record-tools");
+  const own=data.scope.source==="record";
+  record.hidden=!own&&!linkedRecord(data);
+  record.textContent=own?"Record tools":"Inspect record";
+  el("ui-ask").hidden=data.scope.source!=="archive"||!data.original_evidence_available;
+}
 function renderCurrent(data:ResourceResponse,req:ResourceRequest,stale?:string){
   heading.textContent=data.presentation.title;
   renderMetadata(data,req);
+  renderNotices(data,stale);
+  el("ui-tabs").hidden=false;selectedView(req.view);
+  renderSelection(data,req);
+  setToolVisibility(true);
+  el<HTMLButtonElement>("ui-original").disabled=!data.original_evidence_available;
+  const canStage=data.original_evidence_available&&data.selection.kind!=="record_sections"&&data.selection.loop!==null&&data.selection.step!==null;
+  el<HTMLButtonElement>("ui-changes").disabled=!canStage;el<HTMLButtonElement>("ui-state").disabled=!canStage;
+  renderManagement(data);
+  el<HTMLAnchorElement>("ui-legacy").href=data.legacy_link;
+  el<HTMLAnchorElement>("ui-legacy").title="The legacy workspace uses its original run identifiers and routing priority.";
+  try{renderPresentation(content,data,scopeActionContext({request:req,response:data}));}
+  catch(error){content.replaceChildren(node("p","ui-alert","This presentation could not be displayed. Original evidence remains available when captured."));}
+  main.setAttribute("aria-busy","false");
+}
+
+function renderNotices(data:ResourceResponse,stale?:string){
   const messages:Node[]=[];
   if(currentNavigationNotice)messages.push(node("p","ui-alert",currentNavigationNotice));
   if(stale)messages.push(node("p","ui-alert",stale));
@@ -500,29 +643,23 @@ function renderCurrent(data:ResourceResponse,req:ResourceRequest,stale?:string){
     messages.push(details);
   }
   notices.replaceChildren(...messages);
-  el("ui-tabs").hidden=false;selectedView(req.view);
-  renderSelection(data,req);
-  el("ui-resource-actions").hidden=false;
-  el<HTMLButtonElement>("ui-original").disabled=!data.original_evidence_available;
-  const canStage=data.original_evidence_available&&data.selection.loop!==null&&data.selection.step!==null;
-  el<HTMLButtonElement>("ui-changes").disabled=!canStage;el<HTMLButtonElement>("ui-state").disabled=!canStage;
-  // Record and archive write/query tools are added in the compatibility migration.
-  el("ui-record-tools").hidden=true;el("ui-ask").hidden=true;
-  el<HTMLAnchorElement>("ui-legacy").href=data.legacy_link;
-  el<HTMLAnchorElement>("ui-legacy").title="The legacy workspace uses its original run identifiers and routing priority.";
-  try{renderPresentation(content,data,scopeActionContext({request:req,response:data}));}
-  catch(error){content.replaceChildren(node("p","ui-alert","This presentation could not be displayed. Original evidence remains available when captured."));}
-  main.setAttribute("aria-busy","false");
 }
 
-interface NavigateOptions {push?:boolean;replace?:boolean;focus?:boolean;showBrowse?:boolean;background?:boolean;restoreControl?:string;pane?:LegacyPane}
+interface NavigateOptions {push?:boolean;replace?:boolean;focus?:boolean;showBrowse?:boolean;background?:boolean;restoreControl?:string;pane?:LegacyPane;openRecord?:boolean}
 async function navigate(request:ResourceRequest,options:NavigateOptions={}):Promise<void>{
   const background=options.background===true&&requestMatches(currentRequest,request)&&!!response;
   if(background&&dialog.open)return;
+  if(!background&&tools.hasPendingWrite()){tools.warnPendingNavigation();return;}
   if(!background){
-    tools.close();response=undefined;oldPane=options.pane;
+    const selectionChanged=!currentRequest||!sameScope(currentRequest.scope,request.scope)||currentRequest.loop!==request.loop||currentRequest.step!==request.step;
+    // The implicit initial run selection must not close globally opened
+    // System tools while the independent listing finishes. All deliberate
+    // resource navigation still invalidates and closes resource dialogs.
+    if(!(options.showBrowse&&!currentRequest&&dialog.open))tools.close();
+    response=undefined;oldPane=options.pane;
     currentNavigationNotice=options.push?"":currentNavigationNotice;
     currentRequest=request;didInitialSelection=true;pendingRoute=undefined;
+    staleDetailNotice="";if(selectionChanged){revealSelected=!options.showBrowse;selectedRevealed=false;}
     if(options.push)updateHash(request,"push",options.pane);else if(options.replace)updateHash(request,"replace",options.pane);
     loadingView(request);renderLibrary();
     if(!options.showBrowse)setBrowsing(false,options.focus===true);
@@ -534,23 +671,29 @@ async function navigate(request:ResourceRequest,options:NavigateOptions={}):Prom
     if(epoch!==detailEpoch||controller.signal.aborted||closed||!requestMatches(currentRequest,request))return;
     const canonical:ResourceRequest={...request,scope:data.scope};
     if(background&&dialog.open)return;
-    if(background&&response&&response.revision===data.revision&&JSON.stringify(response)===JSON.stringify(data)){currentRequest=canonical;return;}
+    if(background&&response&&response.revision===data.revision&&JSON.stringify(response)===JSON.stringify(data)){
+      currentRequest=canonical;if(staleDetailNotice){staleDetailNotice="";renderNotices(response);}
+      return;
+    }
+    staleDetailNotice="";
     currentRequest=canonical;response=data;renderCurrent(data,canonical);renderLibrary();
     if(options.restoreControl){
       const control=document.getElementById(options.restoreControl) as HTMLButtonElement|null;
       if(control?.disabled)heading.focus();else control?.focus({preventScroll:true});
     }
     if(options.pane==="changes"||options.pane==="state")tools.openOriginal({request:canonical,response:data},options.pane);
+    else if(options.openRecord&&canonical.scope.source==="record")void tools.openRecord({request:canonical,response:data});
   }catch(error){
     if(epoch!==detailEpoch||controller.signal.aborted||closed||!requestMatches(currentRequest,request))return;
     if(background&&response&&currentRequest){
-      notice("Live evidence could not refresh. Showing the last known presentation. "+errorMessage(error));
+      staleDetailNotice="Live evidence could not refresh. Showing the last known presentation. "+errorMessage(error);
+      renderNotices(response,staleDetailNotice);
       return;
     }
     heading.textContent=findSelected()?titleText(findSelected()!):"Run unavailable";
     notices.replaceChildren(node("p","ui-alert",errorMessage(error)));
     content.replaceChildren(node("p","ui-empty","This resource could not be loaded. Other sources remain available."),
-      button("Retry selected run",()=>void navigate(request,{replace:true,focus:false})));
+      button("Retry selected run",()=>void navigate(request,{replace:true,focus:false,...(options.pane?{pane:options.pane}:{})})));
     main.setAttribute("aria-busy","false");
   }
 }
@@ -573,18 +716,25 @@ async function refreshAll(){
   fullRefresh=true;sourceNotices();
   try{
     const detail=currentRequest;
-    await Promise.allSettled([...LIST_SOURCES.map(s=>loadSource(s,false,true)),...(detail?[navigate(detail,{background:!!response,focus:false})]:[])]);
+    await Promise.allSettled([...LIST_SOURCES.map(s=>loadSource(s,false,true)),...(detail?[navigate(detail,{background:!!response,focus:false,...(!response&&oldPane?{pane:oldPane}:{})})]:[])]);
   }finally{fullRefresh=false;sourceNotices();}
 }
 
 function routeChanged(){
   if(location.hash===lastHash)return;
+  if(tools.hasPendingWrite()){
+    // Back/forward cannot silently discard an in-flight mutation. Restore
+    // the exact active scope without aborting the request or replacing its editor.
+    history.pushState(null,"",location.pathname+location.search+lastHash);
+    tools.warnPendingNavigation();return;
+  }
   lastHash=location.hash;const target=parseHash(lastHash);
-  tools.close();detailController?.abort();detailEpoch++;currentRequest=undefined;response=undefined;
+  tools.close();detailController?.abort();detailEpoch++;currentRequest=undefined;response=undefined;oldPane=undefined;
+  currentNavigationNotice="";staleDetailNotice="";pendingRoute=undefined;
+  if(target.invalid){didInitialSelection=true;emptyWorkspace("Invalid link",target.invalid);return;}
   if(target.request){void navigate(target.request,{focus:true,...(target.legacyPane?{pane:target.legacyPane}:{})});return;}
-  if(target.legacyId){pendingRoute=target;considerInitial();return;}
-  pendingRoute=undefined;didInitialSelection=true;heading.textContent="Select a run";content.replaceChildren(node("p","ui-empty","Choose a run from the library."));
-  el("ui-tabs").hidden=true;el("ui-stage-select").hidden=true;el("ui-resource-actions").hidden=true;main.setAttribute("aria-busy","false");setBrowsing(true,true);renderLibrary();
+  if(target.legacyId){pendingRoute=target;emptyWorkspace("Locating linked run…","Waiting for the run sources.");considerInitial();return;}
+  pendingRoute=undefined;didInitialSelection=true;emptyWorkspace("Select a run","Choose a run from the library.");setBrowsing(true,true);
 }
 
 for(const input of [search,sourceFilter,statusFilter,profileFilter,yearFilter,campaignFilter,machineFilter,metricFilter,metricMin,metricMax,multiFilter]){
@@ -593,6 +743,13 @@ for(const input of [search,sourceFilter,statusFilter,profileFilter,yearFilter,ca
     cap=80;el("ui-metric-note").hidden=!metricFilter.value&&!metricMin.value&&!metricMax.value;renderLibrary();
   });
 }
+document.querySelector<HTMLAnchorElement>("a.ui-skip")?.addEventListener("click",event=>{
+  event.preventDefault();
+  if(currentRequest)setBrowsing(false);
+  main.tabIndex=-1;main.focus();
+});
+const disclosure=document.getElementById("ui-tools-disclosure") as HTMLDetailsElement|null;
+if(disclosure)disclosure.open=matchMedia("(min-width: 901px)").matches;
 el("ui-clear").addEventListener("click",clearFilters);
 el("ui-tree").addEventListener("click",()=>{navPrefs.all=false;persistNav();renderLibrary();});
 el("ui-all").addEventListener("click",()=>{navPrefs.all=true;persistNav();renderLibrary();});
@@ -606,6 +763,18 @@ for(const tab of tabButtons)tab.addEventListener("click",()=>{
   void navigate(req,{push:true,focus:false});
 });
 el("ui-copy-link").addEventListener("click",()=>void copyCurrentLink());
+el("ui-record-tools").addEventListener("click",()=>{
+  const ctx=currentContext();if(!ctx)return;
+  if(ctx.request.scope.source==="record"){void tools.openRecord(ctx);return;}
+  const linked=linkedRecord(ctx.response);
+  if(linked)void navigate(requestFor(linked),{push:true,focus:true,openRecord:true});
+});
+el("ui-ask").addEventListener("click",()=>{
+  const ctx=currentContext();if(ctx&&ctx.request.scope.source==="archive")void tools.openAsk(ctx);
+});
+const system=el<HTMLButtonElement>("ui-system");
+system.disabled=false;
+system.addEventListener("click",()=>void tools.openSystem());
 el("ui-original").addEventListener("click",()=>{const ctx=currentContext();if(ctx)tools.openOriginal(ctx);});
 function openPane(mode:"changes"|"state"){
   const ctx=currentContext();
@@ -619,6 +788,9 @@ dialog.addEventListener("close",()=>{
   }
 });
 window.addEventListener("hashchange",routeChanged);window.addEventListener("popstate",routeChanged);
+window.addEventListener("beforeunload",event=>{
+  if(tools.hasPendingWrite()){event.preventDefault();event.returnValue="";}
+});
 
 async function poll(){
   if(fullRefresh||pollRunning||closed)return;
@@ -635,13 +807,15 @@ async function poll(){
 }
 let pollTimer=window.setInterval(()=>void poll(),15_000);
 window.addEventListener("pagehide",()=>{closed=true;clearInterval(pollTimer);detailController?.abort();for(const s of sources.values())s.controller?.abort();tools.close();});
-window.addEventListener("pageshow",event=>{if(event.persisted){closed=false;pollTimer=window.setInterval(()=>void poll(),15_000);void refreshAll();}});
+window.addEventListener("pageshow",event=>{if(event.persisted){closed=false;showInterruptedWrite();pollTimer=window.setInterval(()=>void poll(),15_000);void refreshAll();}});
 
 async function start(){
+  showInterruptedWrite();
   const target=parseHash(location.hash);
   // Mark each source pending BEFORE any can complete.
   for(const state of sources.values())state.loading=true;
-  if(target.request)void navigate(target.request,{focus:false,...(target.legacyPane?{pane:target.legacyPane}:{})});
+  if(target.invalid){didInitialSelection=true;emptyWorkspace("Invalid link",target.invalid);}
+  else if(target.request)void navigate(target.request,{focus:false,...(target.legacyPane?{pane:target.legacyPane}:{})});
   else if(target.legacyId)pendingRoute=target;
   await Promise.allSettled(LIST_SOURCES.map(s=>loadSource(s,false)));
   considerInitial();

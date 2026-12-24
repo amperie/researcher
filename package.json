@@ -12,7 +12,7 @@
     "build:ui": "tsc -p ui/tsconfig.json",
     "check:ui": "tsc -p ui/tsconfig.json --noEmit",
     "test:ui": "python tools/ui_visual_baselines.py && playwright test -c ui/playwright.config.ts",
-    "check:boundaries": "node tools/check_ui_boundaries.cjs",
+    "check:boundaries": "node tools/check_ui_boundaries.cjs && node --test ui/tests/boundaries.test.cjs",
     "test:compiler": "node --test ui/tests/compiler.test.mjs"
   }
 }

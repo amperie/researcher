@@ -236,6 +236,25 @@ def delete_orphans(*, profile_name: str | None = None) -> dict[str, Any]:
     return delete_profile_orphans(_load_profiles(profile_name))
 
 
+def _existing_saved_edit(ctx: ProfileContext, source: dict[str, Any], payload: dict[str, Any], kind: str) -> dict[str, Any] | None:
+    """Never retarget an existing record ID through a saved editor.
+
+    An explicit new ID remains supported by the existing REST contract. When
+    present in storage, it must be the expected typed child of this exact run.
+    """
+    key = str(payload.get("record_id") or "").strip()
+    if not key:
+        return None
+    existing = ctx.memory_service.document_store.get(key)
+    if existing is None:
+        return None
+    owner = (existing.get("metadata") or {}).get("source_experiment_record_id") or (existing.get("content") or {}).get("source_experiment_record_id")
+    if (existing.get("record_id") != key or existing.get("domain") != ctx.name
+            or existing.get("object_type") != kind or owner != source.get("record_id")):
+        raise ValueError("Saved item does not belong to the selected profile and source run")
+    return existing
+
+
 def create_run_handoff(profile_name: str, record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     ctx = _load_context(profile_name)
     record = ctx.memory_service.document_store.get(record_id)
@@ -246,6 +265,7 @@ def create_run_handoff(profile_name: str, record_id: str, payload: dict[str, Any
     if not record:
         raise KeyError(f"Run record not found: profile={profile_name} record_id={record_id}")
 
+    _existing_saved_edit(ctx, record, payload, "run_handoff")
     saved = save_run_handoff(ctx.profile, record, payload)
     saved_records = list_run_handoffs(ctx.profile, source_experiment_record_id=str(record.get("record_id") or ""), limit=20)
     saved_summaries = [handoff_record_to_summary(profile_name, item) for item in saved_records]
@@ -266,7 +286,8 @@ def create_proposal_seed(profile_name: str, record_id: str, payload: dict[str, A
         raise KeyError(f"Run record not found: profile={profile_name} record_id={record_id}")
 
     related_records = _related_records(ctx, record)
-    saved = save_proposal_seed(ctx.profile, record, payload)
+    existing = _existing_saved_edit(ctx, record, payload, "proposal_seed")
+    saved = save_proposal_seed(ctx.profile, record, payload, existing_record=existing)
     saved_records = list_proposal_seeds(ctx.profile, source_experiment_record_id=str(record.get("record_id") or ""), limit=20)
     saved_summaries = [proposal_seed_record_to_summary(profile_name, item) for item in saved_records]
     draft = build_proposal_seed_draft(profile_name, record, related_records, _run_text_panels(record, related_records))

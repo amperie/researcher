@@ -21,6 +21,9 @@ for (const viewport of [
     expect(overflow).toBe(false);
     const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     expect(result.violations.map(v => ({ id: v.id, impact: v.impact, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
+    const hierarchy = await new AxeBuilder({page}).withRules(["heading-order"]).analyze();
+    expect(hierarchy.violations).toEqual([]);
+    if (viewport.width > 900) await expect(page.locator("#ui-filters > summary")).toBeInViewport({ratio:1});
     if (viewport.width <= 900) {
       await page.getByRole("button", { name: "Browse runs" }).click();
       await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();

@@ -10,11 +10,17 @@ export interface LibraryEntry {
   step?: number;
 }
 
+export interface Relationship {
+  target: LibraryEntry;
+  label: string;
+  external: boolean;
+}
 export interface Library {
   entries: LibraryEntry[];
   byId: Map<string, LibraryEntry>;
   groups: Map<string, LibraryEntry[]>;
   roots: LibraryEntry[];
+  relationships: Map<string, Relationship[]>;
 }
 
 export interface Filters {
@@ -103,6 +109,14 @@ export function buildLibrary(rows: ResourceRow[]): Library {
   const entries = [...byId.values()].sort(byFreshness);
   const localIndex = new Map<string, LibraryEntry[]>();
   const campaigns = new Map<string, LibraryEntry[]>();
+  const relationships = new Map<string, Relationship[]>();
+  const externalDestinations = new Map<string, LibraryEntry[]>();
+  function relate(from: LibraryEntry, target: LibraryEntry, label: string, external=false) {
+    if(from.id===target.id)return;
+    const found=relationships.get(from.id)||[];
+    if(!found.some(link=>link.target.id===target.id && link.label===label))found.push({target,label,external});
+    relationships.set(from.id,found);
+  }
   function append(map: Map<string, LibraryEntry[]>, key: string, entry: LibraryEntry) {
     const result = map.get(key) || [];
     result.push(entry);
@@ -116,9 +130,9 @@ export function buildLibrary(rows: ResourceRow[]): Library {
   }
   for (const entry of entries) {
     append(localIndex, namespace(entry) + "\0" + entry.row.legacy_id, entry);
-    if (["Campaign", "Research"].includes(entry.row.kind)) {
+    if (entryProfile(entry) && ["Campaign", "Research"].includes(entry.row.kind)) {
       for (const id of new Set([...values(entry.row.legacy.campaign_ids), ...values(entry.row.legacy.campaign_id)])) {
-        append(campaigns, namespace(entry) + "\0" + id, entry);
+        append(campaigns, namespace(entry) + "\0" + entryProfile(entry) + "\0" + id, entry);
       }
     }
   }
@@ -126,10 +140,65 @@ export function buildLibrary(rows: ResourceRow[]): Library {
     const found = map.get(key);
     return found?.length === 1 ? found[0] : undefined;
   }
+  // Legacy relationships are explicit IDs from stored listings. Resolve within
+  // the declared origin; an explicit archive reference may cross to archive,
+  // never to an unrelated provider with the same display ID.
+  function scopedTarget(key: string, profile: string): LibraryEntry | undefined {
+    const matches = (localIndex.get(key) || []).filter(target => entryProfile(target) === profile);
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+  const sameOrigin=(entry:LibraryEntry,id:string,profile=entryProfile(entry)) =>
+    id ? scopedTarget(namespace(entry)+"\0"+id,profile) : undefined;
+  // Do not infer a cross-profile archive link when the link omitted profile.
+  // A declared explicit target profile may intentionally differ from origin.
+  const archiveTarget=(id:string,profile:string) =>
+    id && profile ? scopedTarget("archive\0"+id,profile) : undefined;
+  for(const entry of entries){
+    const raw=entry.row.legacy;
+    const links=(Array.isArray(raw.links)?raw.links:[]).map(dict);
+    for(const explicit of links){
+      const label=string(explicit.label)||"Related run";
+      const profile=string(explicit.profile)||entryProfile(entry);
+      const target=sameOrigin(entry,string(explicit.id),profile);
+      const archive=archiveTarget(string(explicit.archive),profile);
+      if(target&&(!profile||entryProfile(target)===profile)){
+        relate(entry,target,label);
+        relate(target,entry,"Related run");
+      }
+      if(archive&&archive.id!==target?.id){
+        relate(entry,archive,label+" archive");
+        relate(archive,entry,"Related run");
+      }
+    }
+    for(const external of (Array.isArray(raw.external)?raw.external:[]).map(dict)){
+      const archive=string(external.archive),profile=string(external.profile)||entryProfile(entry);
+      if(!archive)continue;
+      const prefix=entry.scope.source==="provider"&&entry.scope.namespace?entry.scope.namespace+"~":"";
+      const matchingLink=links.find(link=>string(link.archive)===archive);
+      const candidates=[sameOrigin(entry,prefix+"history-"+archive,profile),
+        archiveTarget(archive,profile),
+        sameOrigin(entry,string(matchingLink?.id),profile)].filter((target):target is LibraryEntry=>
+          !!target&&target.id!==entry.id&&(!profile||entryProfile(target)===profile));
+      const target=candidates[0];
+      if(!target)continue;
+      const role=string(external.role);
+      relate(entry,target,role==="review"?"Review campaign":"Campaign",true);
+      relate(target,entry,role==="review"?"Reviewed external results":role==="diagnostic"?"External diagnostics":"External results",true);
+      if(!(externalDestinations.get(entry.id)||[]).some(candidate=>candidate.id===target.id))append(externalDestinations,entry.id,target);
+      const campaignId=string(external.campaign_id);
+      if(campaignId&&entryProfile(entry)){
+        const campaignKey=namespace(entry)+"\0"+entryProfile(entry)+"\0"+campaignId;
+        const aliases=campaigns.get(campaignKey)||[];
+        if(!aliases.some(candidate=>candidate.id===target.id))append(campaigns,campaignKey,target);
+      }
+    }
+  }
   for (const entry of entries) {
-    if (entry.parent && byId.has(entry.parent) && entry.parent !== entry.id) {
+    const declaredParent = entry.parent ? byId.get(entry.parent) : undefined;
+    if (declaredParent && declaredParent.id !== entry.id && namespace(declaredParent) === namespace(entry)
+        && (entry.loop !== undefined && entry.scope === declaredParent.scope || entryProfile(declaredParent) === entryProfile(entry))) {
       if (entry.loop === undefined && entry.row.kind === "Trial") {
-        const parent = byId.get(entry.parent);
+        const parent = declaredParent;
         const loop = index(entry.row.legacy.loop), step = index(entry.row.legacy.step);
         if (parent && loop !== undefined && step !== undefined) {
           entry.scope = parent.scope; entry.loop = loop; entry.step = step;
@@ -142,18 +211,19 @@ export function buildLibrary(rows: ResourceRow[]): Library {
     let parent: LibraryEntry | undefined;
     const parentLink = (Array.isArray(old.links) ? old.links : []).map(dict).find(l => l.label === "Parent campaign");
     const parentId = string(old.parent) || string(parentLink?.id);
-    if (parentId) parent = unique(localIndex, namespace(entry) + "\0" + parentId);
+    if (parentId) parent = sameOrigin(entry, parentId);
     // Exact archive trace and explicit saved-record family keys, never a
     // textual/metric match. Do not mix namespaces by display title.
     if (!parent && entry.scope.source === "archive") {
-      const candidate = unique(localIndex, "local\0history-" + entry.scope.key);
+      const candidate = scopedTarget("local\0history-" + entry.scope.key,entryProfile(entry));
       if (candidate && entryProfile(candidate) === entryProfile(entry)) parent = candidate;
     }
-    if (!parent && old.campaign_id !== undefined) {
-      parent = unique(campaigns, namespace(entry) + "\0" + String(old.campaign_id));
+    if (!parent) parent=unique(externalDestinations,entry.id);
+    if (!parent && entryProfile(entry) && old.campaign_id !== undefined) {
+      parent = unique(campaigns, namespace(entry) + "\0" + entryProfile(entry) + "\0" + String(old.campaign_id));
     }
     if (!parent && entry.scope.source === "record" && typeof old.family_key === "string") {
-      const candidate = unique(localIndex, "local\0history-" + old.family_key) || unique(localIndex, "archive\0" + old.family_key);
+      const candidate = scopedTarget("local\0history-" + old.family_key,entryProfile(entry)) || scopedTarget("archive\0" + old.family_key,entryProfile(entry));
       if (candidate && entryProfile(candidate) === entryProfile(entry)) parent = candidate;
     }
     if (parent && parent.id !== entry.id) entry.parent = parent.id;
@@ -171,10 +241,18 @@ export function buildLibrary(rows: ResourceRow[]): Library {
   const groups = new Map<string, LibraryEntry[]>();
   const roots = [];
   for (const entry of entries) {
-    if (entry.parent) append(groups, entry.parent, entry);
+    if (entry.parent) {
+      append(groups, entry.parent, entry);
+      const parent=byId.get(entry.parent);
+      if(parent){
+        relate(entry,parent,"Parent campaign");
+        const measured=entry.scope.source==="execution"&&entry.row.status==="succeeded"&&entry.row.legacy.requestMode==="full";
+        relate(parent,entry,measured?"External results":"Related run",measured);
+      }
+    }
     else roots.push(entry);
   }
-  return { entries, byId, groups, roots };
+  return { entries, byId, groups, roots, relationships };
 }
 
 export function rootId(entry: LibraryEntry, library: Library): string {

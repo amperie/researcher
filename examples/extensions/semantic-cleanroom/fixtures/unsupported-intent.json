@@ -1,0 +1,135 @@
+{
+  "api": "researcher.presentation/1",
+  "resource": {
+    "kind": "study",
+    "id": "pm25-calibration-holdout",
+    "revision": "sha256-57e93327e438c2234952026e7a1e3b584ab1024da0ad3611f83c7e2892260666"
+  },
+  "view": "overview",
+  "title": "PM2.5 sensor calibration — synthetic held-out comparison",
+  "state": "ready",
+  "models": [
+    {
+      "id": "objective",
+      "type": "objective",
+      "text": "Does a fixed-offset PM2.5 sensor calibration reduce error on the same six held-out observations?",
+      "context": "Compare corrected and uncorrected concentrations against the same synthetic reference readings.",
+      "success_criteria": [
+        "Lower paired mean absolute error than the raw baseline within this fixture."
+      ]
+    },
+    {
+      "id": "finding",
+      "type": "finding",
+      "text": "The fixed-offset calibration reduces mean absolute error on this six-row synthetic sample.",
+      "status": "observed",
+      "authorship": "Deterministic arithmetic on a hand-authored fixture",
+      "limitations": [
+        "Six synthetic observations only; no real sensor or field validation.",
+        "The fixed offset is an illustrative assumption, not a learned calibration from real data.",
+        "No independent replication, uncertainty interval, or significance test; site, season, humidity, and sensor drift are untested."
+      ],
+      "evidence_refs": [
+        "paired-pm25-readings"
+      ]
+    },
+    {
+      "id": "pm25-mae",
+      "type": "metric_comparison",
+      "metric_id": "pm25.mean-absolute-error",
+      "label": "Mean absolute error",
+      "unit": "µg/m³",
+      "format": {
+        "kind": "decimal",
+        "precision": 2
+      },
+      "objective": {
+        "kind": "minimize"
+      },
+      "value": 1.0,
+      "baseline": {
+        "label": "Uncorrected sensor",
+        "value": 5.0
+      },
+      "comparison": {
+        "status": "comparable",
+        "protocol_id": "paired-pm25-holdout-v1",
+        "scope": "Same six paired held-out synthetic PM2.5 observations; same reference concentrations.",
+        "sample_size": 6,
+        "aggregation": "Arithmetic mean of absolute errors against the synthetic reference concentrations."
+      },
+      "description": "Candidate: fixed 5 µg/m³ offset correction. Lower error is better. No uncertainty estimate is available.",
+      "evidence_refs": [
+        "paired-pm25-readings"
+      ]
+    },
+    {
+      "id": "decision",
+      "type": "decision",
+      "status": "proposed",
+      "text": "Proposed: test the fixed-offset calibration on independent real-world sensor/reference pairs before any deployment.",
+      "rationale": "The paired fixture shows lower error but cannot establish field performance.",
+      "next_step": "Collect independent collocated real sensor/reference pairs under varied conditions.",
+      "prerequisites": [
+        "Independent field data and a predefined evaluation protocol."
+      ],
+      "evidence_refs": [
+        "paired-pm25-readings"
+      ]
+    },
+    {
+      "id": "artifacts",
+      "type": "artifact_list",
+      "items": [
+        {
+          "ref": "paired-pm25-readings",
+          "label": "Six paired PM2.5 readings (JSON)",
+          "kind": "json",
+          "handle": "paired-pm25-readings",
+          "availability": "available",
+          "source": "Hand-authored synthetic PM2.5 calibration fixture; not field measurements",
+          "revision": "sha256-57e93327e438c2234952026e7a1e3b584ab1024da0ad3611f83c7e2892260666",
+          "description": "Original paired synthetic concentrations, fixed offset, absolute errors and protocol."
+        }
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "id": "section-objective",
+      "intent": "invented_calibration_widget",
+      "model_ref": "objective",
+      "priority": "primary",
+      "disclosure": "default"
+    },
+    {
+      "id": "section-finding",
+      "intent": "understand_finding",
+      "model_ref": "finding",
+      "priority": "primary",
+      "disclosure": "default"
+    },
+    {
+      "id": "section-pm25-mae",
+      "intent": "compare_outcomes",
+      "model_ref": "pm25-mae",
+      "priority": "primary",
+      "disclosure": "default"
+    },
+    {
+      "id": "section-decision",
+      "intent": "understand_decision",
+      "model_ref": "decision",
+      "priority": "context",
+      "disclosure": "default"
+    },
+    {
+      "id": "section-artifacts",
+      "intent": "inspect_artifacts",
+      "model_ref": "artifacts",
+      "priority": "context",
+      "disclosure": "default"
+    }
+  ],
+  "actions": []
+}

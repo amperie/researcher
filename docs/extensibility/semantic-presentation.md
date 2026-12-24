@@ -74,3 +74,44 @@ A declaration comprises bounded typed `models`, referential `sections` (intent, 
 The [starter](../../examples/extensions/semantic) has functions for the four public views, a manifest, example JSON and an actual subprocess check. `python examples/extensions/semantic/check.py` asserts old detail and artifact reads, native negotiation and valid results for every view. New plugins should add their own positive, malformed, missing, incompatible/unknown comparator, and old-provider regression fixtures. Ensure identical inputs produce identical declarations. A dependency-free SDK test is not proof of actual browser usability; run the host fixture/browser matrix documented in the application verification guide before promoting a new integration.
 
 Routine authoring: **declare or compose**, never frontend implementation. A genuinely new component requires the approved extension process in the normative specification (semantic schema and generated types, catalog and fixtures, trusted renderer registration, accessibility, responsive behavior, deterministic fallback and independent tests). Neither a new domain nor a different metric label justifies creating a component. Do not bypass the existing storage, runner, provider or SDK boundaries.
+
+## Host relationship and editing semantics
+
+The host can expose explicit existing relationships from legacy captured data:
+a `record_links` candidate is the exact saved-record ID and profile from
+original detail. A candidate is not write authority; the shell verifies it
+against independently listed records and does not infer identities by title.
+Relationships preserve same-namespace IDs or explicit archive links, and
+distinguish reviewed external measurements from proof that a particular
+implementation ran. No new provider-side relationship or management fields
+are required.
+
+Saved-record handoffs, proposal seeds, archive Ask, and system maintenance are
+framework-owned UI workflows using existing application REST endpoints. Their
+typed management interface is intentionally not in the portable presentation
+catalog. A provider cannot initiate those operations by declaring a semantic
+action, and opening a presentation never invokes them. Only explicit,
+resource-bound user actions reach those existing services.
+
+### Authoring clarifications from the independent SDK exercise
+
+The legacy list's `kind` is a display/category label (e.g. `Study`); it is not
+an exact enum mapping to native `resource.kind`. Select the catalog/schema's
+semantic resource kind that describes the requested object, e.g. `study`
+for a study or `trial` for a trial within one. Preserve the exact local key
+and requested view. The host checks those exact identities and validates the
+native kind against the schema without inferring kind from legacy labels.
+You can assert your expected kind offline with
+`researcher-contract semantic overview.json --resource-id heldout-trial --view overview --resource-kind trial`.
+
+A read-only Explorer provider needs no campaign or run/resume checks when it
+does not implement execution methods; exercise discovery, legacy and native
+actual subprocess requests, deterministic results, every declared view,
+scoped artifact retrieval and malformed/unsupported paths instead. Do not add
+unneeded capabilities merely to satisfy a campaign-oriented checklist.
+For a null metric value, provide a meaningful `missing_reason`; for a measured
+number, omit it. Errors point to that field with the applicable remediation.
+
+The independent [PM2.5 clean-room example](../../examples/extensions/semantic-cleanroom/README.md)
+illustrates this process using only published SDK materials. The host integration
+test is application-owned, not another required plugin-specific UI module.

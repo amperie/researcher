@@ -74,3 +74,14 @@ def test_unavailable_journal_and_invalid_json(monkeypatch, capsys, tmp_path):
         with pytest.raises(SystemExit) as error:
             main()
         assert error.value.code == 2 and expected in capsys.readouterr().err
+
+
+def test_semantic_cli_resource_kind_assertion(monkeypatch, capsys):
+    assert invoke(monkeypatch, capsys, "semantic", EXAMPLE / "overview.json",
+                  "--resource-kind", "trial") == {"valid": True}
+    monkeypatch.setattr(sys, "argv", ["researcher-contract", "semantic",
+        str(EXAMPLE / "overview.json"), "--resource-kind", "study"])
+    with pytest.raises(SystemExit) as result:
+        main()
+    assert result.value.code == 2
+    assert "/resource/kind" in capsys.readouterr().err

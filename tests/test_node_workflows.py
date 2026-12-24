@@ -1,7 +1,7 @@
 import json
 import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -33,8 +33,10 @@ def replies(*values):
 @pytest.fixture
 def workflow(monkeypatch, minimal_profile, tmp_path):
     profile = minimal_profile
+    # A minimal legacy module, independent of whether CPython ships its test suite.
+    monkeypatch.setitem(sys.modules, "fixture_adapter", ModuleType("fixture_adapter"))
     profile.update(
-        experiment_adapter="test",
+        experiment_adapter="fixture_adapter",
         implementation_examples=[dict(path=str(tmp_path / "demo.py"))],
         validate=dict(
             test_output_dir=str(tmp_path),

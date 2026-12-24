@@ -143,6 +143,8 @@ class MemorySearchHit(TypedDict, total=False):
     distance: float | None
     document: str
     vector_metadata: dict[str, Any]
+    record_source: str
+    projection_status: str
 
 
 class MemoryObjectSpec(TypedDict, total=False):
@@ -174,6 +176,7 @@ class MemoryQuery(TypedDict, total=False):
     fingerprint: str
     fingerprint_metadata_key: str
     include_blobs: bool
+    include_stale: bool
     n_results: int
     limit: int
 

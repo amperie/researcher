@@ -537,7 +537,7 @@ def _raw_result_summaries(profile: dict[str, Any], *, limit: int, seen_ids: set[
     primary_metric_name = _primary_metric_name(profile, {})
     for doc in docs:
         experiment_id = str(doc.get("experiment_id") or "")
-        record_id = experiment_id or str(doc.get("proposal_name") or "")
+        record_id = str(doc.get("record_id") or experiment_id or doc.get("proposal_name") or "")
         if not record_id or record_id in seen_ids:
             continue
         metrics = dict(doc.get("metrics") or {})
@@ -582,16 +582,17 @@ def _synthetic_memory_record_from_result(profile: dict[str, Any], doc: dict[str,
     proposal_analysis = dict((evaluation_summary.get("per_proposal_analysis") or {}).get(proposal_name) or {})
     artifact_refs = list(((doc.get("model") or {}).get("stored_figure_artifacts") or []))
     return {
-        "record_id": experiment_id or proposal_name,
+        "record_id": str(doc.get("record_id") or experiment_id or proposal_name),
         "domain": str(profile.get("name") or ""),
         "kind": "prior_experiment",
         "object_type": "experiment_result",
-        "object_key": experiment_id or proposal_name,
+        "object_key": str(doc.get("record_id") or experiment_id or proposal_name),
         "object_role": "result",
         "schema_version": "1",
         "title": proposal_name,
         "summary": str(proposal_analysis.get("assessment") or ""),
         "content": {
+            **{k: doc[k] for k in ("checkpoint_run_id", "checkpoint_origin_run_id", "tracking_projection", "reproducibility") if k in doc},
             "experiment_id": experiment_id,
             "proposal_name": proposal_name,
             "metrics": metrics,
@@ -604,6 +605,7 @@ def _synthetic_memory_record_from_result(profile: dict[str, Any], doc: dict[str,
             "campaign_variant_title": str(doc.get("campaign_variant_title") or ""),
         },
         "metadata": {
+            **{k: doc[k] for k in ("checkpoint_run_id", "checkpoint_origin_run_id", "tracking_projection", "reproducibility") if k in doc},
             "experiment_id": experiment_id,
             "proposal_name": proposal_name,
             "profile": str(doc.get("profile") or profile.get("name") or ""),

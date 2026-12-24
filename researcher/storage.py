@@ -60,7 +60,10 @@ class FileStore:
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / "results.jsonl").open("a", encoding="utf8") as stream:
+            import os
             print(json.dumps(result, default=str), file=stream)
+            stream.flush()
+            os.fsync(stream.fileno())
 
     @staticmethod
     def tail(path, size=8192):

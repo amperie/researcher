@@ -82,9 +82,12 @@ def collect(root=ROOT, mongo=True):
             scoped_by_legacy.setdefault((family,legacy),set()).add(loop)
             if experiment:
                 scoped_by_experiment.setdefault((family,experiment),set()).add(loop)
+            for item in data.get("experiment_results") or []:
+                if isinstance(item, dict) and item.get("experiment_id"):
+                    scoped_by_experiment.setdefault((family,item["experiment_id"]),set()).add(loop)
         elif source != "Saved checkpoint (file date)":
             exact = scoped_by_experiment.get((family,experiment),set()) if experiment else set()
-            matches = exact or scoped_by_legacy.get((family,legacy),set())
+            matches = exact if experiment else scoped_by_legacy.get((family,legacy),set())
             historical_match = ((family,experiment) in legacy_experiments if exact else (family,legacy) in legacy_checkpoints)
             ambiguous = bool(matches) and (len(matches)!=1 or historical_match)
             # Leave unresolvable records in a separate evidence loop; do not attribute them.
@@ -94,14 +97,20 @@ def collect(root=ROOT, mongo=True):
             legacy_checkpoints.add((family,legacy))
             if experiment:
                 legacy_experiments.add((family,experiment))
+            for item in data.get("experiment_results") or []:
+                if isinstance(item, dict) and item.get("experiment_id"):
+                    legacy_experiments.add((family,item["experiment_id"]))
         f = families.setdefault(family,dict(id=family,title=data.get("root_research_direction") or direction,profile=profile,loops={}))
         if data.get("inspector_record_id"):
             f.setdefault("record_ids",[]).append(data["inspector_record_id"])
         lineage=any(data.get(k) for k in ("source_next_step_record_id","source_proposal_seed_record_id","campaign_variant_id"))
         steps = f["loops"].setdefault(loop,dict(title=direction,steps=[],lineage=lineage,scoped=bool(data.get("checkpoint_run_id")) or ambiguous))["steps"]
-        for key in ("experiment_id","proposal_name","research_direction"):
+        for key in ("checkpoint_run_id","experiment_id","proposal_name","research_direction"):
             if data.get(key):
                 index.setdefault((profile,key,data[key]),{})[(family,loop)]=f["loops"][loop]
+        for result in data.get("experiment_results") or []:
+            if isinstance(result, dict) and result.get("experiment_id"):
+                index.setdefault((profile,"experiment_id",result["experiment_id"]),{})[(family,loop)] = f["loops"][loop]
         steps.append(dict(state={k:v for k,v in data.items() if k in FIELDS or k in ("research_direction","research_mode","trial_context","status","director_history")},date=str(date or ""),stage=label(stage),title=title,summary=summary,groups=groups,source=source))
 
     state_root = runtime_path(root/"dev/state")

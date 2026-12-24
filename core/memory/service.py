@@ -21,6 +21,8 @@ from core.memory.defaults import (
     record_from_vector_hit,
 )
 from core.memory.research_kg import build_research_kg_update
+from core.memory.projection_journal import public_record, tombstoned
+from core.memory.projections import ProjectionCoordinator, VECTOR_GENERATION, VECTOR_SOURCE_HASH
 from core.memory.models import (
     MemoryObjectSpec,
     MemoryProjection,
@@ -49,6 +51,16 @@ class MemoryService:
         self.vector_store = vector_store
         self.graph_store = graph_store
         self.profile = dict(profile or {})
+        # The existing three-method plugin protocol remains valid. A durable
+        # journal is an explicit opt-in capability, not inferred from a Mock
+        # or a duck-typed __getattr__.
+        self._journal = (
+            document_store.projection_journal
+            if getattr(type(document_store), "projection_journal", None) is not None
+            else None
+        )
+        self._projections = (ProjectionCoordinator(self._journal, vector_store, graph_store, self.profile)
+                             if self._journal is not None else None)
 
     @classmethod
     def for_profile(cls, profile: dict[str, Any]) -> "MemoryService":
@@ -73,8 +85,18 @@ class MemoryService:
         *,
         projection: MemoryProjection | None = None,
     ) -> None:
+        if self._journal is not None and "created_at" not in record:
+            # Preserve timestamps on equivalent deliveries of an older record
+            # that did not supply one. Other source changes still get a new
+            # content hash and projection generation.
+            previous = self._journal.snapshot(str(record.get("record_id") or ""))
+            if previous is not None and previous.get("created_at"):
+                record = {**record, "created_at": previous["created_at"]}
         record = ensure_memory_record_defaults(record)
         plan = projection or default_memory_projection(record)
+        if self._projections is not None:
+            self._projections.persist(record, plan)
+            return
         record_id = str(record.get("record_id") or "")
         log.debug(
             "memory.service | Persisting record id=%r domain=%r kind=%r object_type=%r",
@@ -133,10 +155,20 @@ class MemoryService:
         projections: dict[str, MemoryProjection] | None = None,
     ) -> None:
         log.debug("memory.service | Persisting %d memory record(s)", len(records))
+        failures: list[Exception] = []
         for record in records:
             record_id = str(record.get("record_id") or "")
             log.debug("memory.service | Persist batch includes id=%r", record_id)
-            self.persist_record(record, projection=(projections or {}).get(record_id))
+            try:
+                self.persist_record(record, projection=(projections or {}).get(record_id))
+            except Exception as exc:
+                if self._projections is None:
+                    raise
+                failures.append(exc)
+                log.error("Memory batch record %r failed: %s", record_id, exc)
+        if failures:
+            failures[0].add_note(f"{len(failures)} of {len(records)} memory record(s) failed; inspect the durable projection journal")
+            raise failures[0]
 
     def emit(
         self,
@@ -208,6 +240,7 @@ class MemoryService:
         n_results: int = 5,
         filters: dict[str, Any] | None = None,
         include_blobs: bool = False,
+        include_stale: bool = False,
     ) -> list[MemorySearchHit]:
         log.debug(
             "memory.service | Semantic search query=%r n_results=%d filters=%s include_blobs=%s",
@@ -216,20 +249,54 @@ class MemoryService:
             filters or {},
             include_blobs,
         )
-        hits = self.vector_store.query_similar(query, n_results=n_results)
+        if n_results <= 0:
+            return []
+        # Existing backend protocols cannot express arbitrary nested filters.
+        # Bounded overfetch avoids starving post-filtering and stale tombstones.
+        fetch = min(n_results * 4, max(n_results, 1000)) if (filters or self._journal) else n_results
+        hits = self.vector_store.query_similar(query, n_results=fetch)
         output: list[MemorySearchHit] = []
         for hit in hits:
             record_id = str(hit.get("id") or "")
+            metadata = dict(hit.get("metadata") or {})
+            scope = getattr(self._journal, "domain", None) or self.profile.get("name")
+            if scope and metadata.get("domain") and metadata["domain"] != scope:
+                continue
+            projection_status = "unknown"
+            record_source = "canonical"
             try:
-                record = self.document_store.get(record_id) if record_id else None
+                if self._journal is not None and record_id:
+                    doc = self._journal.snapshot(record_id)
+                    if doc is not None and tombstoned(doc):
+                        continue
+                    record = public_record(doc) if doc is not None else None
+                    if doc is not None:
+                        try:
+                            intent = self._journal.read_intent(doc)
+                            if intent is None:
+                                projection_status = "stale" if metadata.get(VECTOR_GENERATION) else "legacy"
+                            elif (intent["targets"]["vector"]["status"] == "completed"
+                                  and metadata.get(VECTOR_GENERATION) == intent["generation"]
+                                  and metadata.get(VECTOR_SOURCE_HASH) == intent["source_hash"]):
+                                projection_status = "current"
+                            elif metadata.get(VECTOR_GENERATION) is not None or intent["targets"]["vector"]["status"] != "completed":
+                                projection_status = "stale"
+                        except Exception:
+                            projection_status = "unverified"
+                else:
+                    record = self.document_store.get(record_id) if record_id else None
+                if record is None:
+                    record_source = "vector_fallback_missing"
             except Exception as exc:
                 log.warning("memory.service | Failed to hydrate vector hit id=%r: %s", record_id, exc)
                 record = None
+                record_source = "vector_fallback_unavailable"
             if record is None:
-                log.debug("memory.service | Using vector fallback record for id=%r", record_id)
                 record = record_from_vector_hit(hit)
+                projection_status = "unverified"
+            if projection_status == "stale" and not include_stale:
+                continue
             if filters and not _matches_filters(record, filters):
-                log.debug("memory.service | Search hit id=%r rejected by filters", record_id)
                 continue
             if include_blobs:
                 record = self.hydrate_blobs(record)
@@ -237,8 +304,12 @@ class MemoryService:
                 "record": record,
                 "distance": hit.get("distance"),
                 "document": str(hit.get("document") or ""),
-                "vector_metadata": dict(hit.get("metadata") or {}),
+                "vector_metadata": metadata,
+                "record_source": record_source,
+                "projection_status": projection_status,
             })
+            if len(output) >= n_results:
+                break
         log.info("memory.service | Semantic search returned %d memory hit(s)", len(output))
         return output
 
@@ -272,6 +343,7 @@ class MemoryService:
                 n_results=int(req.get("n_results") or limit),
                 filters=filters or None,
                 include_blobs=include_blobs,
+                include_stale=bool(req.get("include_stale")),
             )
 
         records = self.find_records(filters, limit=limit)
@@ -285,6 +357,8 @@ class MemoryService:
                 "distance": None,
                 "document": str(record.get("summary") or ""),
                 "vector_metadata": {},
+                "record_source": "canonical",
+                "projection_status": "not_applicable",
             })
         return output
 
@@ -411,13 +485,50 @@ class MemoryService:
         hydrated["metadata"] = metadata
         return hydrated
 
+    def projection_status(self, record_id: str) -> dict[str, Any] | None:
+        """Read per-target status, including deleted records and interrupted writes."""
+        if self._journal is None:
+            raise NotImplementedError("The configured document store has no durable projection journal")
+        doc = self._journal.snapshot(record_id)
+        return self._journal.summary(doc) if doc is not None else None
+
+    def reconcile_projections(
+        self, filters: dict[str, Any] | None = None, *, limit: int = 1000,
+        dry_run: bool = True, include_legacy: bool = False,
+        rebuild_completed: bool = False, recover_interrupted: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Inspect or explicitly repair projections without replacing canonical content.
+
+        recover_interrupted requires verified writer quiescence; never assume
+        ownership expires. Dry run is the default and performs no writes.
+        """
+        if self._projections is None:
+            raise NotImplementedError("The configured document store has no durable projection journal")
+        if limit < 1:
+            raise ValueError("reconciliation limit must be positive")
+        return self._projections.reconcile(
+            filters or {}, limit=limit, dry_run=dry_run, include_legacy=include_legacy,
+            rebuild_completed=rebuild_completed, recover_interrupted=recover_interrupted,
+        )
+
+    def delete_record(self, record_id: str) -> bool:
+        """Tombstone canonical evidence, then independently remove derived projections."""
+        if self._projections is None:
+            raise NotImplementedError("Safe deletion requires a durable projection journal")
+        return self._projections.delete(record_id)
+
     def repair_projections(self, filters: dict[str, Any] | None = None, *, limit: int = 1000) -> int:
-        """Rebuild vector and graph projections from canonical document records."""
-        log.info("memory.service | Repairing memory projections filters=%s limit=%d", filters or {}, limit)
+        """Compatibility entry point for an explicit full projection repair."""
+        if self._projections is not None:
+            results = self.reconcile_projections(filters, limit=limit, dry_run=False,
+                                                 include_legacy=True, rebuild_completed=True)
+            incomplete = [r for r in results if r["action"] in {"failed", "requires_quiescence"}]
+            if incomplete:
+                raise RuntimeError(f"Projection repair incomplete: {incomplete!r}")
+            return len(results)
         records = self.find_records(filters or {}, limit=limit)
         for record in records:
             self.persist_record(record)
-        log.info("memory.service | Repaired %d memory projection(s)", len(records))
         return len(records)
 
     def rebuild_graph_from_documents(
@@ -426,8 +537,13 @@ class MemoryService:
         *,
         limit: int = 1000,
         reset_first: bool = True,
+        confirm_quiescent: bool = False,
     ) -> int:
-        """Reset Neo4j graph content and rebuild it from canonical Mongo records."""
+        """Rebuild graph projections; a durable whole-domain reset is explicit.
+
+        For the default Mongo journal, reset_first=True without
+        confirm_quiescent=True performs a safe per-record rebuild instead.
+        """
         if self.graph_store is None:
             log.warning("memory.service | Graph rebuild skipped; graph store not configured")
             return 0
@@ -439,6 +555,24 @@ class MemoryService:
             limit,
             reset_first,
         )
+        if self._projections is not None:
+            if limit < 1:
+                raise ValueError("rebuild limit must be positive")
+            if reset_first and confirm_quiescent and self._projections.graph_store is not None:
+                if set(active_filters) - {"domain"} or not domain:
+                    raise ValueError("Graph reset requires the entire explicit domain, with no additional filters")
+                if self._journal.domain and self._journal.domain != domain:
+                    raise ValueError("Graph reset domain does not match the configured profile")
+                return self._projections.reset_graph(domain, limit=limit)
+            if reset_first:
+                log.warning("Graph reset omitted: explicit confirm_quiescent=True is required for whole-domain reset")
+            results = self._projections.reconcile(
+                active_filters, limit=limit, dry_run=False, include_legacy=True,
+                rebuild_completed=True, recover_interrupted=False, targets=("graph",),
+            )
+            if any(row["action"] in {"failed", "requires_quiescence"} for row in results):
+                raise RuntimeError(f"Graph rebuild incomplete: {results!r}")
+            return len(results)
         if reset_first:
             try:
                 self.graph_store.reset(domain=domain or None)
@@ -477,6 +611,30 @@ class MemoryService:
             edge_type=edge_type,
             limit=limit,
         )
+        if self._journal is not None:
+            visible = []
+            for row in results:
+                ids = [row["record_id"]] if row.get("record_id") else list(row.get("record_ids") or [])
+                retained = []
+                for rid in ids:
+                    try:
+                        doc = self._journal.snapshot(str(rid))
+                        if doc is not None and tombstoned(doc):
+                            continue
+                        intent = self._journal.read_intent(doc) if doc is not None else None
+                        if intent and intent["targets"]["graph"]["status"] != "completed":
+                            continue
+                        retained.append(rid)
+                    except Exception:
+                        # Keep legacy degraded graph retrieval explicit.
+                        retained.append(rid)
+                        row = {**row, "projection_status": "unverified"}
+                if ids and not retained:
+                    continue
+                if "record_ids" in row:
+                    row = {**row, "record_ids": retained}
+                visible.append(row)
+            results = visible
         log.info("memory.service | Graph query returned %d result(s)", len(results))
         return results
 

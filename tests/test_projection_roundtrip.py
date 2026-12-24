@@ -160,7 +160,7 @@ def test_artifact_cleanup_is_scoped(stores, tmp_path):
     docs.upsert(dict(domain="alpha", record_id="live", blob_refs=[keep]))
     vector, graph = Mock(), Mock()
     vector.list_ids.return_value = graph.list_record_ids.return_value = ["live", "old"]
-    cleanup = OrphanCleanupService("alpha", {}, docs, vector, graph, store.metadata_store, store.backend)
+    cleanup = OrphanCleanupService("alpha", {}, docs, vector, graph, store.metadata_store, store.backend, canonical_artifact_ids=set)
     scan = cleanup.scan()
     assert scan["orphans"]["artifact_storage_keys"] == [saved["storage_key"]]
     assert _aggregate_results([scan], mode="scan")["totals"]["orphan_chroma_records"] == 1

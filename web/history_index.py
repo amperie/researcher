@@ -7,6 +7,7 @@ files are negatively cached, while transient reads are retried next query.
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
+from hashlib import file_digest
 import os
 from threading import RLock
 from typing import Any
@@ -17,6 +18,9 @@ def _signature(path):
     if os.name == "nt":
         with open(path, "rb") as handle:
             stat = os.fstat(handle.fileno())
+            # Same-length rewrites can share both Windows timestamps within one clock tick.
+            return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns,
+                    stat.st_ctime_ns, file_digest(handle, "sha256").digest())
     else:
         stat = os.stat(path)
     # Include inode/device for atomic replacements and ctime for in-place
@@ -55,7 +59,7 @@ def _copy_json(value):
 
 @dataclass(frozen=True)
 class _Entry:
-    signature: tuple[int, ...]
+    signature: tuple[int | bytes, ...]
     snapshot: Any  # None is a stable invalid snapshot.
 
     @property

@@ -11,5 +11,8 @@ def create_app(loader=collect,answer=answer_model):
     custom.mount('/static',StaticFiles(directory=STATIC_ROOT))
     custom.get('/')(index)
     custom.include_router(router)
+    from web.ui_api import router as presentation_router
+    custom.include_router(presentation_router)
+    custom.state.presentation_records_enabled = False
     install(custom,loader,answer)
     return custom

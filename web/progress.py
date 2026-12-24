@@ -331,16 +331,21 @@ def _paginate_runs(rows, alerts, *, live, limit, cursor):
     return dict(runs=[item for _, item in page[:limit]], alerts=alerts, next_cursor=next_cursor)
 
 
-@router.get('/runs/{key}')
-def detail(key:str):
+def execution_detail(key):
     if key.startswith("job-") and (queue := execution_queue()):
         try:
             return safe(execution(public(queue.get(key[4:])), queue.events(key[4:])))
         except KeyError:
             pass  # Provider-backed execution IDs share this prefix.
+
+
+def history_detail(key):
     if key.startswith('history-'):
         items=history(ROOT).get(key)
         if items:return safe(timeline(key,items))
+
+
+def journal_detail(key):
     if key.startswith("journal-") and (path := journals().get(key[8:])) is not None:
         steps = []
         try:
@@ -353,6 +358,14 @@ def detail(key:str):
             return safe(dict(id=key,title=key[8:],profile=journal_profile(path),loops=[dict(title=key[8:],steps=steps)]))
         except Exception as exc:
             raise HTTPException(404, "Unavailable journal evidence") from exc
+
+
+@router.get('/runs/{key}')
+def detail(key:str):
+    # Keep the v1 route's precedence; scoped UI routes select a specific reader.
+    for reader in (execution_detail, history_detail, journal_detail):
+        if (data := reader(key)) is not None:
+            return data
     return extension(key,"explorer.detail")
 
 
@@ -396,26 +409,31 @@ def journals():
     return {p.stem:p for p in FileStore.match(root, "*.db") if p.is_file() and not p.is_symlink() and p.resolve().parent == root}
 
 
+def extension_call(plugin, key, name, method, **params):
+    """Call a selected provider without interpreting a key as a built-in run."""
+    try:
+        data=safe(plugin.call(method,key=name,**params))
+        if method=="explorer.detail":
+            if not isinstance(data, dict):
+                raise ValueError("Invalid evidence detail")
+            if data.get("projection")=="history":
+                return timeline(key,[(None,data["profile"],data["title"],item) for item in data["snapshots"]])
+            if data.get("projection")=="execution":
+                view=execution(data["job"],data["events"],local=False)
+                data={**view,"title":data["title"],"profile":data["profile"]}
+            data["id"]=key
+        return data
+    except TimeoutExpired as exc:
+        raise HTTPException(504, "Evidence provider timed out") from exc
+    except (ValueError,RuntimeError,OSError,TypeError,KeyError,AttributeError,OverflowError):
+        raise HTTPException(404,"Unavailable evidence") from None
+
+
 def extension(key, method, **params):
     source, _, name = key.rpartition("~")
     for prefix, plugin in extensions():
         if plugin and prefix == source and re.fullmatch(r"[\w.-]+",name):
-            try:
-                data=safe(plugin.call(method,key=name,**params))
-                if method=="explorer.detail":
-                    if not isinstance(data, dict):
-                        raise ValueError("Invalid evidence detail")
-                    if data.get("projection")=="history":
-                        return timeline(key,[(None,data["profile"],data["title"],item) for item in data["snapshots"]])
-                    if data.get("projection")=="execution":
-                        view=execution(data["job"],data["events"],local=False)
-                        data={**view,"title":data["title"],"profile":data["profile"]}
-                    data["id"]=key
-                return data
-            except TimeoutExpired as exc:
-                raise HTTPException(504, "Evidence provider timed out") from exc
-            except (ValueError,RuntimeError,OSError,TypeError,KeyError,AttributeError,OverflowError):
-                break
+            return extension_call(plugin, key, name, method, **params)
     raise HTTPException(404,"Unavailable evidence")
 
 

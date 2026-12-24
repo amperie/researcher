@@ -4,7 +4,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
-from .contracts import ContractError, describe_capabilities, require_capabilities, schema, SCHEMA_NAMES
+from .contracts import ContractError, describe_capabilities, require_capabilities, schema, SCHEMA_NAMES, negotiate_presentation
 from .sdk import inspect_campaign, inspect_journal, journal_reproducibility, validate_provider
 from .presentation import validate_view, validate_presentation
 from .storage import FileStore
@@ -28,6 +28,12 @@ def main():
     p = commands.add_parser("view", help="Validate a new v1 evidence view or presentation hints JSON file")
     p.add_argument("file", type=Path)
     p.add_argument("--presentation-only", action="store_true")
+    commands.add_parser("catalog", help="Print the versioned semantic component catalog (offline)")
+    commands.add_parser("semantic-fixtures", help="Print the installed positive and negative component fixtures")
+    p = commands.add_parser("semantic", help="Strictly validate researcher.presentation/1 JSON (offline)")
+    p.add_argument("file", type=Path)
+    p.add_argument("--resource-id", help="Assert the expected local resource identifier")
+    p.add_argument("--view", help="Assert the requested view identifier")
     args = parser.parse_args()
     try:
         match args.command:
@@ -36,7 +42,8 @@ def main():
             case "provider":
                 manifest = validate_provider(args.manifest, required_methods=args.require)
                 require_capabilities(manifest, *args.capability)
-                output = {"manifest": asdict(manifest), "missing_methods_by_capability": describe_capabilities(manifest)}
+                output = {"manifest": asdict(manifest), "missing_methods_by_capability": describe_capabilities(manifest),
+                          "negotiated_presentation": negotiate_presentation(manifest)}
             case "campaign":
                 output = asdict(inspect_campaign(args.campaign, strict=True))
             case "journal":
@@ -54,6 +61,16 @@ def main():
                 data = FileStore.load(args.file)
                 (validate_presentation if args.presentation_only else validate_view)(data)
                 output = {"valid":True}
+            case "catalog":
+                from .semantic import semantic_catalog
+                output = semantic_catalog()
+            case "semantic-fixtures":
+                from .semantic import semantic_fixtures
+                output = semantic_fixtures()
+            case "semantic":
+                from .semantic import validate_semantic
+                validate_semantic(FileStore.load(args.file), resource_id=args.resource_id, view=args.view)
+                output = {"valid": True}
         print(json.dumps(output, default=str, indent=2, ensure_ascii=True))
     except (OSError, ValueError, RuntimeError, TypeError) as exc:
         parser.exit(2, f"Contract check failed: {exc}\n")

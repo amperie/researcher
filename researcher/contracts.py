@@ -3,11 +3,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NotRequired, Protocol, TypedDict, Required
 import math
+import re
 from researcher.storage import FileStore
 from importlib.resources import files
 
 API_VERSION = "researcher/1"
-SCHEMA_NAMES = ("provider-v1", "campaign-v1", "request-v1", "response-v1", "experiment-result-v1", "stage-v1", "reproducibility-v1", "presentation-v1", "view-v1")
+SEMANTIC_PRESENTATION_API = "researcher.presentation/1"
+_PRESENTATION_VERSION = re.compile(r"researcher\.presentation/[1-9][0-9]{0,5}\Z")
+SCHEMA_NAMES = ("provider-v1", "campaign-v1", "request-v1", "response-v1", "experiment-result-v1", "stage-v1", "reproducibility-v1", "presentation-v1", "view-v1", "semantic-presentation-v1")
 
 
 class ContractError(ValueError):
@@ -29,6 +32,7 @@ class ProviderManifest:
     api: str = API_VERSION
     view_contract: str | None = None
     process_lifecycle: str = "legacy"
+    presentation_versions: tuple[str, ...] = ()
 
     @classmethod
     def parse(cls, path: Path, spec: Any, *, strict=False) -> "ProviderManifest":
@@ -57,11 +61,31 @@ class ProviderManifest:
         lifecycle = spec.get("process_lifecycle", "legacy")
         if strict and lifecycle not in ("managed", "legacy"):
             invalid("process_lifecycle", "expected managed or legacy")
+        # Capability is opt-in and additive. A malformed optional declaration
+        # does not disable an existing provider's unrelated legacy methods.
+        versions = spec.get("presentation_versions", [])
+        valid_versions = (isinstance(versions, list) and 0 < len(versions) <= 16
+                          and all(isinstance(v, str) and _PRESENTATION_VERSION.fullmatch(v) for v in versions)
+                          and len(set(versions)) == len(versions))
+        declared = "explorer.presentation" in methods
+        if strict and "presentation_versions" in spec and not valid_versions:
+            invalid("presentation_versions", "expected 1–16 unique researcher.presentation/<major> identifiers")
+        if strict and (declared != ("presentation_versions" in spec)):
+            invalid("presentation_versions", "declare both the version list and explorer.presentation method, or neither")
         return cls(path, tuple(command), tuple(methods), timeout, policy if isinstance(policy,str) else "legacy_retry",
-                   view_contract=spec.get("view_contract"), process_lifecycle="managed" if lifecycle == "managed" else "legacy")
+                   view_contract=spec.get("view_contract"), process_lifecycle="managed" if lifecycle == "managed" else "legacy",
+                   presentation_versions=tuple(versions) if valid_versions and declared else ())
 
     def supports(self, *methods: str) -> bool:
         return set(methods).issubset(self.methods)
+
+
+def negotiate_presentation(manifest: ProviderManifest, supported: tuple[str, ...] = (SEMANTIC_PRESENTATION_API,)) -> str | None:
+    """Highest explicitly shared major; no execution or inferred capability."""
+    if not isinstance(manifest, ProviderManifest) or not manifest.supports("explorer.presentation"):
+        return None
+    common = {v for v in manifest.presentation_versions if v in supported and _PRESENTATION_VERSION.fullmatch(v)}
+    return max(common, key=lambda v: int(v.rsplit("/", 1)[1]), default=None)
 
 
 @dataclass(frozen=True)
@@ -259,6 +283,7 @@ CAPABILITY_METHODS = {
     "memory": ("build_memory_records",),
     "queue": ("execution.catalog", "execution.plan", "execution.accepts", "execution.command", "execution.result"),
     "explorer": ("explorer.runs", "explorer.detail", "explorer.artifact"),
+    "semantic_presentation": ("explorer.presentation",),
 }
 
 
@@ -269,7 +294,11 @@ def describe_capabilities(adapter: Any) -> dict[str, tuple[str, ...]]:
         if isinstance(manifest, ProviderManifest):
             return manifest.supports(method)
         return callable(getattr(adapter, method.rsplit(".", 1)[-1], None))
-    return {name: tuple(m for m in methods if not available(m)) for name, methods in CAPABILITY_METHODS.items()}
+    report = {name: tuple(m for m in methods if not available(m)) for name, methods in CAPABILITY_METHODS.items()}
+    # Native presentation requires explicit version discovery, not reflection.
+    if not report["semantic_presentation"] and not negotiate_presentation(manifest):
+        report["semantic_presentation"] = ("presentation_versions:" + SEMANTIC_PRESENTATION_API,)
+    return report
 
 
 def require_capabilities(adapter: Any, *capabilities: str) -> None:

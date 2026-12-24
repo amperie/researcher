@@ -30,6 +30,9 @@ from web.progress import router
 
 app = FastAPI(title="Researcher workspace", version="1.0.0")
 app.include_router(router)
+from web.ui_api import router as presentation_router
+app.include_router(presentation_router)
+app.state.presentation_records_enabled = True
 install(app)
 app.mount("/static", StaticFiles(directory=str(STATIC_ROOT)), name="static")
 

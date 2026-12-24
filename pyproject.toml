@@ -16,7 +16,7 @@ researcher-contract = "researcher.contract_cli:main"
 packages = ["researcher", "researcher.execution", "researcher.schemas"]
 
 [tool.setuptools.package-data]
-researcher = ["py.typed"]
+researcher = ["py.typed", "semantic-catalog-v1.json", "semantic-fixtures-v1.json"]
 "researcher.schemas" = ["*.json"]
 
 [project.optional-dependencies]

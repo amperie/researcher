@@ -334,7 +334,7 @@ function render(){
  const steps=current(),j=run.job
  $('heading').textContent=headingText(run.title);showOrigin(active)
  $('subtitle').innerHTML=(headingText(run.title)!==friendly(run.title)?'<details><summary>Full direction</summary>'+esc(run.title)+'</details>':'')+
-   '<div class="byline">'+pill(j?.state||active.status)+'<span>'+esc(run.profile)+'</span><span>'+date(j?new Date(j.updated*1000).toISOString():active.last)+'</span>'+(j?'<span>'+esc(j.request.request_id)+'</span>':'')+'</div>'
+   '<div class="byline">'+pill(j?.dependency_status==='blocked'?'blocked':j?.state||active.status)+'<span>'+esc(run.profile)+'</span><span>'+date(j?new Date(j.updated*1000).toISOString():active.last)+'</span>'+(j?'<span>'+esc(j.request.request_id)+'</span>':'')+'</div>'
  relationships()
  const executed=steps.filter(s=>!['pending','running','queued','cancelling','failed','blocked','partial','cancelled'].includes(s.status)).length
  const all=steps.filter(s=>s.metrics&&Object.keys(s.metrics).length)

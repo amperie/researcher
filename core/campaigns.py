@@ -17,7 +17,7 @@ from core.handoffs import (
 from core.memory import MemoryService, build_memory_record
 from core.utils.logger import get_logger
 from core.utils.profile_loader import load_profile
-from main import build_initial_state, run_pipeline_graph
+from core.application import build_initial_state, run_pipeline_graph
 
 log = get_logger(__name__)
 

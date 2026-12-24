@@ -35,3 +35,57 @@ def test_unreadable_and_private_fields(tmp_path):
     assert not families and alerts
     assert not list(fields({"api_key":"secret","nested":{"type":"thinking","thinking":"private"}}))
     assert local_code(tmp_path,{"script_path":__file__}) is None
+
+
+def test_scoped_snapshot_joins_unambiguous_legacy_memory_and_job(tmp_path, monkeypatch):
+    from core.utils import profile_loader
+    from core.results import ExperimentStore
+    from core.graph import checkpoints
+    run = "a"*32
+    directory = tmp_path/"dev/state/lab"
+    data = dict(root_run_family_id="root", research_direction="Signal study", experiment_id="exp")
+    checkpoints.write(directory,"evaluate",{**data,"checkpoint_run_id":run})
+    monkeypatch.setattr(profile_loader,"list_profiles",lambda:["lab"])
+    monkeypatch.setattr(profile_loader,"load_profile_cached",lambda _: {})
+    monkeypatch.setattr(ExperimentStore,"archive",staticmethod(lambda _:iter([("lab",True,{
+        "record_id":"record","_id":"record","object_type":"evaluation_summary","metadata":data,
+        "content":{"metrics":{"acc":0.5}}})])))
+    job=tmp_path/"dev/experiments/lab/jobs/demo"
+    job.mkdir(parents=True)
+    (job/"payload.json").write_text(json.dumps(data))
+    (job/"stdout.log").write_text("linked log")
+    families,alerts=collect(tmp_path,True)
+    loops=next(iter(families.values()))["loops"]
+    assert len(loops)==1
+    assert {s["source"] for s in loops[0]["steps"]}=={
+        "Saved checkpoint (file date)","Research memory","Local job archive"}
+
+
+def test_legacy_checkpoint_never_folded_into_later_scoped_run(tmp_path):
+    from core.graph import checkpoints
+    directory=tmp_path/"dev/state/lab"
+    directory.mkdir(parents=True)
+    data=dict(root_run_family_id="root",research_direction="Same direction")
+    (directory/"after_evaluate.json").write_text(json.dumps(data))
+    checkpoints.write(directory,"evaluate",{**data,"checkpoint_run_id":"a"*32})
+    families,alerts=collect(tmp_path,False)
+    assert len(next(iter(families.values()))["loops"])==2
+
+
+def test_ambiguous_archive_is_not_attributed_to_newer_scoped_run(tmp_path,monkeypatch):
+    from core.utils import profile_loader
+    from core.results import ExperimentStore
+    from core.graph import checkpoints
+    directory=tmp_path/"dev/state/lab"
+    directory.mkdir(parents=True)
+    data=dict(root_run_family_id="root",research_direction="Same direction")
+    (directory/"after_evaluate.json").write_text(json.dumps(data))
+    checkpoints.write(directory,"evaluate",{**data,"checkpoint_run_id":"a"*32})
+    monkeypatch.setattr(profile_loader,"list_profiles",lambda:["lab"])
+    monkeypatch.setattr(profile_loader,"load_profile_cached",lambda _: {})
+    monkeypatch.setattr(ExperimentStore,"archive",staticmethod(lambda _:iter([("lab",False,{
+        "_id":"record","object_type":"evaluation_summary",**data,"metrics":{"acc":0.5}})])))
+    families,_=collect(tmp_path,True)
+    loops=next(iter(families.values()))["loops"]
+    assert len(loops)==3
+    assert all(len({s["source"] for s in loop["steps"]})==1 for loop in loops)

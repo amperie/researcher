@@ -15,9 +15,19 @@ _STAGE = re.compile(r"[a-z0-9_]+\Z")
 
 def begin(state):
     """Every graph invocation gets a new ID; a resumed snapshot retains lineage."""
-    return {"checkpoint_run_id": uuid4().hex,
-            "checkpoint_parent_run_id": state.get("checkpoint_run_id") or "",
-            "pipeline_outcome": {}}
+    run_id = uuid4().hex
+    parent = state.get("checkpoint_run_id") or ""
+    lineage = state.get("checkpoint_origin_run_id") or parent
+    origin = lineage if isinstance(parent, str) and _ID.fullmatch(parent) and isinstance(lineage, str) and _ID.fullmatch(lineage) else run_id
+    completed = state.get("resume_completed_stages")
+    if not (parent and isinstance(completed, list) and all(isinstance(item, str) for item in completed)):
+        completed = []
+    return {"checkpoint_run_id": run_id,
+            "checkpoint_parent_run_id": parent,
+            "checkpoint_origin_run_id": origin,
+            "pipeline_outcome": {},
+            "completed_stages": list(completed),
+            "resume_completed_stages": []}
 
 
 def _checksum(state):
@@ -118,6 +128,13 @@ def verify(state, profile, path, expected_stage=None):
         raise ValueError(f"Unsupported checkpoint schema or run ID: {path}")
     if state.get("checkpoint_profile") != profile:
         raise ValueError(f"Checkpoint profile does not match {profile!r}: {path}")
+    for key in ("checkpoint_parent_run_id", "checkpoint_origin_run_id"):
+        if key in state and not (isinstance(state[key], str) and ((key == "checkpoint_parent_run_id" and not state[key]) or _ID.fullmatch(state[key]))):
+            raise ValueError(f"Invalid checkpoint lineage {key}: {path}")
+    if "completed_stages" in state:
+        completed = state["completed_stages"]
+        if not isinstance(completed, list) or any(not isinstance(item,str) or not _STAGE.fullmatch(item) for item in completed) or len(set(completed)) != len(completed):
+            raise ValueError(f"Invalid checkpoint completion ledger: {path}")
     if state.get("checkpoint_checksum") != _checksum(state):
         raise ValueError(f"Checkpoint checksum mismatch: {path}")
     file = Path(path)

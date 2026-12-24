@@ -6,6 +6,7 @@ Each step is wrapped so it receives both state and the loaded profile dict.
 from __future__ import annotations
 
 from researcher.storage import FileStore
+from copy import deepcopy
 import functools
 import json
 from uuid import uuid4
@@ -18,6 +19,7 @@ from core.graph.nodes import STEP_REGISTRY
 from core.graph.state import ResearchState
 from core.graph.metrics import failed_evidence
 from core.graph import checkpoints
+from core.graph.stages import StageRegistry
 from core.utils.logger import get_logger
 from core.utils import terminal_progress
 
@@ -31,16 +33,24 @@ def _canonical_step_name(node_name: str) -> str:
     return raw.replace(" ", "_").replace("-", "_")
 
 
-def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None) -> Callable:
+def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None, *, custom=False) -> Callable:
     """Wrap a node function to inject the profile dict as a second argument."""
     step_name = step_name or _canonical_step_name(getattr(fn, "__name__", "unknown"))
 
     @functools.wraps(fn)
     def wrapper(state: ResearchState) -> dict:
         terminal_progress.start_stage(step_name)
+        protected_keys = ("checkpoint_run_id", "checkpoint_parent_run_id", "checkpoint_origin_run_id", "checkpoint_stage_attempt_id",
+                          "completed_stages", "resume_completed_stages", "pipeline_outcome", "extensions")
+        protected = {k:deepcopy(state[k]) for k in protected_keys if k in state}
         try:
             return execute(state)
         except Exception as exc:
+            for key in protected_keys:
+                if key in protected:
+                    state[key] = protected[key]
+                else:
+                    state.pop(key,None)
             from core.graph.history import record
             record(dev_path("state",str(profile.get("name") or state.get("profile_name") or "default")),
                    step_name,state,error=type(exc).__name__)
@@ -48,10 +58,14 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None) -> Cal
 
     def execute(state):
         stage_label = step_name
-        owned = {k: state[k] for k in ("checkpoint_run_id", "checkpoint_parent_run_id") if k in state}
+        owned = {k: list(state[k]) if isinstance(state[k], list) else state[k]
+                 for k in ("checkpoint_run_id", "checkpoint_parent_run_id", "checkpoint_origin_run_id", "completed_stages", "resume_completed_stages") if k in state}
+        prior_outcome = deepcopy(state.get("pipeline_outcome") or {})
+        prior_extensions = deepcopy(state.get("extensions")) if "extensions" in state else None
+        had_extensions = "extensions" in state
         if owned:
             owned["checkpoint_stage_attempt_id"] = uuid4().hex
-        if profile.get("scientific_research") and state.get("scientific_state"):
+        if not custom and profile.get("scientific_research") and state.get("scientific_state"):
             from core.plugins.loader import load_adapter
             provider = load_adapter(profile)
             delta = provider.stage_override(step_name, state, profile)
@@ -62,25 +76,37 @@ def _wrap_node(fn: Callable, profile: dict, step_name: str | None = None) -> Cal
         else:
             delta = fn(state, profile)
         delta = {**(delta or {})}
-        state.update(owned)
-        delta.update(owned)
+        if had_extensions:
+            state["extensions"] = prior_extensions
+        else:
+            state.pop("extensions", None)
+        if not custom:
+            delta.pop("extensions", None)
+        state["pipeline_outcome"] = prior_outcome
+        state.update({k:list(v) if isinstance(v,list) else v for k,v in owned.items()})
+        delta.update({k:list(v) if isinstance(v,list) else v for k,v in owned.items()})
         merged_state = {**state, **delta}
         outcome = _stage_outcome(profile, step_name, merged_state, state)
-        delta = {**(delta or {}), "pipeline_outcome": outcome}
+        completed = list(owned.get("completed_stages") or [])
+        if outcome["status"] in ("running","completed") and step_name not in completed:
+            completed.append(step_name)
+        delta = {**(delta or {}), "pipeline_outcome": outcome, "completed_stages": completed}
         merged_state.update(delta)
         if profile.get("scientific_research") and merged_state.get("scientific_state"):
             # Preserve the actual completed stage before attempting remote state persistence.
             _write_state_snapshot(str(profile.get("name") or "default"), step_name, {**merged_state,
-                "pipeline_outcome": {**outcome, "status":"partial", "reason":"Provider snapshot pending"}})
+                "pipeline_outcome": {**outcome, "status":"partial", "reason":"Provider snapshot pending"},
+                "completed_stages": list(owned.get("completed_stages") or [])})
             from core.plugins.loader import load_adapter
             save_snapshot = load_adapter(profile).save_snapshot
-            delta = {**(delta or {}), "scientific_state": save_snapshot(profile, merged_state, stage_label)}
+            delta = {**(delta or {}), "scientific_state": save_snapshot(profile, {**merged_state, "completed_stages": list(completed), "pipeline_outcome": dict(outcome), **({"extensions": deepcopy(merged_state["extensions"])} if "extensions" in merged_state else {})}, stage_label)}
+            delta.update({k:list(v) if isinstance(v,list) else v for k,v in owned.items() if k != "completed_stages"})
+            delta.update(completed_stages=list(completed), pipeline_outcome=dict(outcome))
             merged_state.update(delta)
-            merged_state.update(owned)
         _write_state_snapshot(str(profile.get("name") or state.get("profile_name") or "default"), step_name, merged_state)
         from core.graph.history import record
         record(dev_path("state", str(profile.get("name") or state.get("profile_name") or "default")), step_name, merged_state, delta)
-        terminal_progress.finish_stage(step_name)
+        terminal_progress.finish_stage(step_name, status=outcome["status"] if outcome["status"] in ("partial", "stopped") else "done")
         return delta
     return wrapper
 
@@ -124,17 +150,7 @@ def _write_state_snapshot(profile_name: str, node_name: str, state: dict) -> Non
 
 def pipeline_steps(profile: dict) -> list[str]:
     """Return the validated linear step list for the given profile."""
-    steps: list[str] = (profile.get("pipeline") or {}).get("steps") or []
-    if not steps:
-        raise ValueError(f"Profile {profile.get('name')!r} has no pipeline.steps defined")
-
-    unknown = [s for s in steps if s not in STEP_REGISTRY]
-    if unknown:
-        raise ValueError(
-            f"Unknown step(s) in profile {profile.get('name')!r}: {unknown}. "
-            f"Available: {sorted(STEP_REGISTRY.keys())}"
-        )
-    return steps
+    return list(StageRegistry(profile, STEP_REGISTRY).steps)
 
 
 def _planning_route(state):
@@ -159,7 +175,8 @@ def build_graph(profile: dict, *, start_node: str | None = None):
     Raises:
         ValueError: If a step name in the profile is not in STEP_REGISTRY.
     """
-    steps = pipeline_steps(profile)
+    registry = StageRegistry(profile, STEP_REGISTRY)
+    steps = list(registry.steps)
     if start_node:
         if start_node not in steps:
             raise ValueError(
@@ -173,13 +190,20 @@ def build_graph(profile: dict, *, start_node: str | None = None):
 
     # Add all nodes
     for step_name in steps:
-        node_fn = STEP_REGISTRY[step_name]
-        wrapped = _wrap_node(node_fn, profile, step_name)
+        node_fn = registry.node(step_name, journal_folder=dev_path("state", str(profile.get("name") or "default")))
+        wrapped = _wrap_node(node_fn, profile, step_name, custom=step_name in registry.definitions)
         graph.add_node(step_name, wrapped)
         log.debug("builder | Added node: %s", step_name)
 
     # Wire linear edges
-    graph.add_node("researcher_begin_run", checkpoints.begin)
+    def begin_run(state):
+        update = checkpoints.begin(state)
+        if registry.definitions:
+            _write_state_snapshot(str(profile.get("name") or state.get("profile_name") or "default"),
+                                  "run_start", {**state, **update})
+        return update
+
+    graph.add_node("researcher_begin_run", begin_run)
     graph.set_entry_point("researcher_begin_run")
     graph.add_edge("researcher_begin_run", steps[0])
     for i in range(len(steps) - 1):

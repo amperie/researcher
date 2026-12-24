@@ -477,7 +477,7 @@ def _build_initial_state_for_web(
     continue_loop: bool,
     extra_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    from main import build_initial_state
+    from core.application import build_initial_state
 
     return build_initial_state(
         profile_name,
@@ -496,7 +496,7 @@ def _run_pipeline_graph_for_web(
     start_node: str,
     print_results: bool = False,
 ) -> dict[str, Any]:
-    from main import run_pipeline_graph
+    from core.application import run_pipeline_graph
 
     return run_pipeline_graph(
         profile_name,

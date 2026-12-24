@@ -15,6 +15,7 @@ from typing import Any
 from configs.config import get_config
 from core.plugins.external_tasks import build_pythonpath, call_external_task
 from core.plugins.job_runner import TERMINAL_STATUSES, get_runner
+from researcher.execution.lifecycle import JobObservation, LifecycleState
 from core.utils.logger import get_logger
 
 
@@ -62,8 +63,8 @@ def run_task(task_spec: dict[str, Any], profile: dict[str, Any], purpose: str, *
     deadline = time.monotonic() + timeout + 5
     while True:
         checked = check_task(job, profile, purpose, default_runner=default_runner)
-        if checked.get("status") in TERMINAL_STATUSES:
-            if checked.get("status") != "succeeded":
+        if JobObservation.from_record(checked, status_key="status").state.terminal:
+            if JobObservation.from_record(checked, status_key="status").state is not LifecycleState.SUCCEEDED:
                 raise RuntimeError(str(checked.get("error") or f"Task failed with status {checked.get('status')}"))
             return read_task_result(checked)
         if time.monotonic() >= deadline:

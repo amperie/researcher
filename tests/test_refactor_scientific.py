@@ -107,7 +107,7 @@ def test_empty_evidence_and_historical_projection(evaluate_results):
     assert evaluate_results([])["metric_comparison"]["status"] == "no_valid_results"
     assert safe({"metrics": {"bad": float("inf"), "good": 2}}) == {"metrics": {"bad": None, "good": 2}}
     state = {"pipeline_outcome": {"last_stage": "evaluate", "status": "partial", "reason": "no evidence"}}
-    assert stage_outcome({"state": state, "stage": "evaluate", "writes": []}) == ("blocked", "no evidence")
+    assert stage_outcome({"state": state, "stage": "evaluate", "writes": []}) == ("partial", "no evidence")
     assert stage_outcome({"state": {}, "stage": "evaluate", "writes": []})[0] == "succeeded"
 
 
@@ -196,3 +196,21 @@ def test_no_comparable_director_evidence(monkeypatch):
     state = {"experiment_results":[result("a", float("nan"))], "evaluation_summary":{"metric_comparison":{"status":"no_valid_results"}}}
     assert director.decide({"director":{}}, state)["action"] == "stop"
     llm.assert_not_called()
+
+
+def test_partial_execution_remains_visible_as_trial():
+    from web.progress import campaign_trials
+    base={"state":{"trial_context":{"id":"trial","name":"Control"}},"date":"2026-01-01"}
+    trials=campaign_trials("run",[{"steps":[{**base,"stage":"prepare_experiment","status":"succeeded"},
+                                               {**base,"stage":"execute_experiment","status":"partial"}]}],"demo")
+    assert len(trials)==1 and trials[0]["status"]=="partial"
+
+
+def test_hypothesis_without_threshold_is_not_contradicted():
+    from core.memory import research_kg as kg
+    profile={"evaluation":{"primary_metric":"loss"}}
+    assert kg._hypothesis_status({},{"loss":0.25},profile)=="unverified"
+    assert kg._hypothesis_status({"hypothesis_supported":False},{"loss":0.25},profile)=="contradicted"
+    profile["evaluation"]["thresholds"]={"loss":0.1}
+    profile["knowledge_graph"]={"metrics":{"loss":{"direction":"target"}}}
+    assert kg._hypothesis_status({},{"loss":0.25},profile)=="unverified"

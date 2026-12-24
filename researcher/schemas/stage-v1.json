@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Researcher v1 profile extension stage declaration",
+  "type": "object",
+  "required": ["api", "manifest", "method", "outputs"],
+  "properties": {
+    "api": {"const": "researcher/stage/1"},
+    "manifest": {"type": "string", "minLength": 1},
+    "method": {"type": "string", "minLength": 1},
+    "reads": {"$ref": "#/$defs/names"},
+    "outputs": {"allOf": [{"$ref": "#/$defs/names"}, {"minItems": 1}]},
+    "optional_outputs": {"$ref": "#/$defs/names"},
+    "after": {"$ref": "#/$defs/names"},
+    "consumes": {"$ref": "#/$defs/names"},
+    "config": {"type": "object"},
+    "output_types": {"type": "object", "additionalProperties": {"enum": ["object", "array", "string", "integer", "number", "boolean", "null"]}}
+  },
+  "$defs": {"names": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}}},
+  "additionalProperties": false
+}

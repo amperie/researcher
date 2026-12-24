@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 from .lineage import current_campaign
+from .lifecycle import JobObservation, LifecycleState
 from .queue import Queue
 from .runtime import Scheduler
 
@@ -50,6 +51,10 @@ class Job:
     def status(self)->dict:
         return public(self._owner._queue.get(self.id))
 
+    def observe(self) -> JobObservation:
+        """Additive normalized lifecycle; status() preserves its v1 wire format."""
+        return JobObservation.from_record(self.status(), status_key="state")
+
     @property
     def state(self)->str:
         return self.status()['state']
@@ -81,14 +86,14 @@ class Job:
         deadline=None if timeout is None else time.monotonic()+timeout
         while True:
             snapshot=self.status()
-            if snapshot['state'] in ('succeeded','cancelled','failed'):return snapshot
+            if JobObservation.from_record(snapshot, status_key="state").state.terminal:return snapshot
             delay=poll if deadline is None else min(poll,deadline-time.monotonic())
             if delay<=0:raise TimeoutError(self.id)
             time.sleep(delay)
 
     def result(self,timeout:float|None=None)->dict:
         snapshot=self.wait(timeout)
-        if snapshot['state']!='succeeded':raise JobFailed(snapshot)
+        if JobObservation.from_record(snapshot, status_key="state").state is not LifecycleState.SUCCEEDED:raise JobFailed(snapshot)
         return snapshot['results']
 
 

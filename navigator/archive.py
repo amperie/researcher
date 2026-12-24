@@ -10,7 +10,7 @@ from .evidence import attach_jobs, local_code, lookup
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = {
-    "director_decision":"Director decision", "scientific_state":"Researcher state", "research_artifacts":"Research artifacts", "paper_digests":"Paper digests",
+    "extensions":"Extension evidence", "director_decision":"Director decision", "scientific_state":"Researcher state", "research_artifacts":"Research artifacts", "paper_digests":"Paper digests",
     "research_papers": "Papers", "research_summary": "Literature review", "ideas": "Ideas",
     "refined_ideas": "Refined ideas", "proposals": "Proposals", "implementation_plans": "Implementation plans",
     "implementations": "Implementations", "experiment_artifacts": "Experiment artifacts",
@@ -67,15 +67,38 @@ def identity(*parts):
 
 def collect(root=ROOT, mongo=True):
     families, alerts, index, pending, prompts = {}, [], {}, [], {}
+    scoped_by_legacy = {}
+    scoped_by_experiment = {}
+    legacy_checkpoints = set()
+    legacy_experiments = set()
     def add(profile, data, date, stage, title, summary, groups, source, fallback):
         direction = data.get("research_direction") or data.get("root_research_direction") or title
         family = identity(profile,data.get("root_run_family_id") or fallback)
-        loop = data.get("checkpoint_run_id") or identity(direction,data.get("source_next_step_record_id") or "",data.get("source_proposal_seed_record_id") or "",data.get("campaign_variant_id") or "")
+        legacy = identity(direction,data.get("source_next_step_record_id") or "",data.get("source_proposal_seed_record_id") or "",data.get("campaign_variant_id") or "")
+        loop = data.get("checkpoint_run_id")
+        ambiguous = False
+        experiment = data.get("experiment_id")
+        if loop:
+            scoped_by_legacy.setdefault((family,legacy),set()).add(loop)
+            if experiment:
+                scoped_by_experiment.setdefault((family,experiment),set()).add(loop)
+        elif source != "Saved checkpoint (file date)":
+            exact = scoped_by_experiment.get((family,experiment),set()) if experiment else set()
+            matches = exact or scoped_by_legacy.get((family,legacy),set())
+            historical_match = ((family,experiment) in legacy_experiments if exact else (family,legacy) in legacy_checkpoints)
+            ambiguous = bool(matches) and (len(matches)!=1 or historical_match)
+            # Leave unresolvable records in a separate evidence loop; do not attribute them.
+            loop = identity("unresolved archive",legacy) if ambiguous else next(iter(matches)) if matches else legacy
+        else:
+            loop = legacy
+            legacy_checkpoints.add((family,legacy))
+            if experiment:
+                legacy_experiments.add((family,experiment))
         f = families.setdefault(family,dict(id=family,title=data.get("root_research_direction") or direction,profile=profile,loops={}))
         if data.get("inspector_record_id"):
             f.setdefault("record_ids",[]).append(data["inspector_record_id"])
         lineage=any(data.get(k) for k in ("source_next_step_record_id","source_proposal_seed_record_id","campaign_variant_id"))
-        steps = f["loops"].setdefault(loop,dict(title=direction,steps=[],lineage=lineage))["steps"]
+        steps = f["loops"].setdefault(loop,dict(title=direction,steps=[],lineage=lineage,scoped=bool(data.get("checkpoint_run_id")) or ambiguous))["steps"]
         for key in ("experiment_id","proposal_name","research_direction"):
             if data.get(key):
                 index.setdefault((profile,key,data[key]),{})[(family,loop)]=f["loops"][loop]
@@ -98,6 +121,9 @@ def collect(root=ROOT, mongo=True):
             keys += {"store_results":["experiment_results"],"rank_next_steps":["next_steps"],"prepare_experiment":["experiment_artifacts"]}.get(stage,[])
             keys += ["errors","logs","prompt","scientific_state","director_decision"]
             groups={FIELDS[k]:list(fields(data[k],FIELDS[k])) for k in keys if data.get(k)}
+            extension=(data.get("extensions") or {}).get(stage)
+            if extension:
+                groups["Extension evidence"]=list(fields(extension, "Extension evidence"))
             summary=" · ".join(f"{len(data[k])} {FIELDS[k].lower()}" if isinstance(data[k],list) else FIELDS[k] for k in keys if data.get(k))
             add(profile_name,data,datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat(),stage,label(stage),summary or "Checkpoint saved. No step outcome was captured.",groups,"Saved checkpoint (file date)",data.get("research_direction") or path.name)
         except (OSError,ValueError,AttributeError):
@@ -144,11 +170,12 @@ def collect(root=ROOT, mongo=True):
         loops=list(f["loops"].values())
         for l in loops[:]:
             siblings=[other for other in loops if other["lineage"] and other["title"]==l["title"]]
-            if not l["lineage"] and len(siblings)==1 and all(s["stage"]!="Pipeline run" for s in l["steps"]):
+            if not l["scoped"] and not l["lineage"] and len(siblings)==1 and all(s["stage"]!="Pipeline run" and (not siblings[0]["scoped"] or s["source"]!="Saved checkpoint (file date)") for s in l["steps"]):
                 siblings[0]["steps"].extend(l["steps"])
                 loops.remove(l)
         for l in loops:
             l.pop("lineage")
+            l.pop("scoped")
             for step in l["steps"]:
                 key=step["stage"].lower().replace(" ","_")
                 template=prompts.get(f["profile"],{}).get(stage_names.get(key,key))

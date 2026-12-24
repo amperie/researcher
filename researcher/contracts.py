@@ -212,7 +212,7 @@ class JobResult(TypedDict, total=False):
 
 def schema(name: str) -> dict:
     """Read a versioned installed JSON Schema by exact public name."""
-    allowed = ("provider-v1", "campaign-v1", "request-v1", "response-v1", "experiment-result-v1")
+    allowed = ("provider-v1", "campaign-v1", "request-v1", "response-v1", "experiment-result-v1", "stage-v1")
     if name not in allowed:
         raise ContractError(f"Unknown schema {name!r}; choose one of {allowed}")
     return FileStore.load(files("researcher.schemas").joinpath(name + ".json"))

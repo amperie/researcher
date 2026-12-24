@@ -951,39 +951,37 @@ def _primary_metric_value(profile: dict[str, Any], metrics: dict[str, Any], meta
     return finite_number(metrics.get(metric_name, metadata.get(metric_name)), legacy=True)
 
 
-def _primary_threshold(profile: dict[str, Any], metadata: dict[str, Any]) -> float:
+def _primary_threshold(profile: dict[str, Any], metadata: dict[str, Any], name: str | None = None) -> float | None:
     evaluation = profile.get("evaluation") or {}
-    primary = str(evaluation.get("primary_metric") or metadata.get("primary_metric") or "").strip()
-    thresholds = dict(evaluation.get("thresholds") or {})
-    try:
-        return float(thresholds.get(primary, 0.0) or 0.0)
-    except (TypeError, ValueError):
-        return 0.0
+    primary = name or str(evaluation.get("primary_metric") or metadata.get("primary_metric") or "").strip()
+    thresholds = evaluation.get("thresholds") or {}
+    return finite_number(thresholds.get(primary), legacy=True)
 
 
 def _supports_hypothesis(metadata: dict[str, Any], metrics: dict[str, Any], profile: dict[str, Any]) -> bool:
-    if isinstance(metadata.get("hypothesis_supported"), bool):
-        return bool(metadata.get("hypothesis_supported"))
-    name = _primary_metric_name(profile, metrics, metadata)
-    value = finite_number(metrics.get(name, metadata.get(name)), legacy=True)
-    if value is None:
-        return False
-    threshold = _primary_threshold(profile, metadata)
-    evaluation = profile.get("evaluation") or {}
-    direction = _metric_direction(name, profile.get("knowledge_graph") or {}, evaluation)
-    if direction == "lower_is_better":
-        return value <= threshold
-    if direction == "target":
-        policy = MetricPolicy.from_config(name, evaluation)
-        # Threshold explicitly means allowed absolute target deviation.
-        return name in (evaluation.get("thresholds") or {}) and abs(value - policy.target) <= threshold
-    return value >= threshold
+    return _hypothesis_status(metadata, metrics, profile) == "supported"
 
 
 def _hypothesis_status(metadata: dict[str, Any], metrics: dict[str, Any], profile: dict[str, Any]) -> str:
-    if _primary_metric_value(profile, metrics, metadata) is None and not isinstance(metadata.get("hypothesis_supported"), bool):
+    if isinstance(metadata.get("hypothesis_supported"), bool):
+        return "supported" if metadata["hypothesis_supported"] else "contradicted"
+    name = _primary_metric_name(profile, metrics, metadata)
+    value = finite_number(metrics.get(name, metadata.get(name)), legacy=True)
+    threshold = _primary_threshold(profile, metadata, name)
+    if value is None or threshold is None:
         return "unverified"
-    return "supported" if _supports_hypothesis(metadata, metrics, profile) else "contradicted"
+    evaluation = profile.get("evaluation") or {}
+    direction = _metric_direction(name, profile.get("knowledge_graph") or {}, evaluation)
+    if direction == "target":
+        target = MetricPolicy.from_config(name, evaluation).target
+        if target is None or threshold < 0:
+            return "unverified"
+        supported = abs(value - target) <= threshold
+    elif direction == "lower_is_better":
+        supported = value <= threshold
+    else:
+        supported = value >= threshold
+    return "supported" if supported else "contradicted"
 
 
 def _metric_direction(metric_name: str, kg_cfg: dict[str, Any], evaluation=None) -> str:

@@ -64,7 +64,7 @@ def stage_outcome(item):
             return 'blocked','No verified result. '+label(origin)+' failed.'
     outcome = state.get('pipeline_outcome') or {}
     if outcome.get('last_stage') == stage and outcome.get('status') in ('partial', 'stopped'):
-        return 'blocked', outcome.get('reason') or 'Stage not verified'
+        return ('partial' if outcome['status']=='partial' else 'blocked'), outcome.get('reason') or 'Stage not verified'
     return 'succeeded',', '.join(label(k) for k in item['writes']) or 'State saved'
 
 
@@ -225,7 +225,7 @@ def runs(live:bool=False):
             _,profile,title,item=items[-1]
             failed=item.get('error') or (item['state'].get('trial_context') or {}).get('failure')
             outcome = item['state'].get('pipeline_outcome') or {}
-            status = 'failed' if failed else 'blocked' if outcome.get('status') in ('partial', 'stopped') else 'recorded'
+            status = 'failed' if failed else 'partial' if outcome.get('status') == 'partial' else 'blocked' if outcome.get('status') == 'stopped' else 'recorded'
             rows.append(history_row(key,title,profile,status,item['date'],items))
     for source, plugin in extensions():
         try:

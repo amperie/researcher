@@ -1,5 +1,16 @@
 # Local runtime storage
 
+Explorer discovers historical saved records directly from MongoDB on the
+configured connection. By default it reads the `researcher` and
+`researcher_results` databases. Set `RESEARCHER_HISTORY_DATABASES` to a
+comma-separated list in the Explorer service environment to select other
+databases. The account needs collection-list and read access. Discovery
+recognizes `experiments`, `memory`, `memory_records` and collections ending
+in their underscore-prefixed names. It lists experiment result documents and
+saved pipeline or experiment memory records under their stored profile names.
+These records open read-only without installing a profile. Snapshot-only
+documents are excluded. The saved-record listing retains its 500-row limit.
+
 To redirect SDK journals and Explorer data, create ~/.config/researcher/storage.json
 in the account running both processes. Use absolute directory paths, for example
 

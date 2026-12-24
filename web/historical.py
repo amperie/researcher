@@ -1,0 +1,81 @@
+"""Read-only discovery of saved experiments in configured Researcher databases."""
+import base64
+import os
+from hashlib import sha256
+
+import pymongo
+from bson import ObjectId
+
+from configs.config import get_config
+
+
+def _collections(client):
+    names = os.getenv("RESEARCHER_HISTORY_DATABASES", "researcher,researcher_results")
+    for db in dict.fromkeys(n.strip() for n in names.split(",") if n.strip()):
+        for name in sorted(client[db].list_collection_names()):
+            if name == "experiments" or name.endswith("_experiments"):
+                owner, date = "profile", "inserted_at"
+            elif name in {"memory", "memory_records"} or name.endswith(("_memory", "_memory_records")):
+                owner, date = "domain", "created_at"
+            else:
+                continue
+            namespace = sha256(f"{db}\0{name}".encode()).hexdigest()[:24]
+            yield namespace, client[db][name], owner, date
+
+
+def _query(owner, profile):
+    query = {owner: profile if profile else {"$type": "string", "$ne": ""}}
+    if owner == "domain":
+        query.update(object_type={"$in": ["pipeline_run", "experiment_result"]},
+                     **{"_researcher_projection.operation": {"$ne": "delete"}})
+    else:
+        query["$or"] = [{field: {"$type": "string", "$ne": ""}}
+                        for field in ("experiment_id", "record_id", "proposal_name")]
+    return query
+
+
+def _key(namespace, identifier):
+    if isinstance(identifier, ObjectId):
+        return f"mongo-{namespace}-o{identifier}"
+    if isinstance(identifier, str):
+        value = base64.urlsafe_b64encode(identifier.encode()).decode().rstrip("=")
+        return f"mongo-{namespace}-s{value}"
+
+
+def rows(profile, limit):
+    fields = dict(profile=1, domain=1, inserted_at=1, created_at=1, title=1,
+                  proposal_name=1, experiment_id=1, record_id=1, root_run_family_id=1)
+    fields["metadata.root_run_family_id"] = 1
+    with pymongo.MongoClient(get_config().mongo_url, serverSelectionTimeoutMS=2500) as client:
+        for namespace, collection, owner, date in _collections(client):
+            for doc in collection.find(_query(owner, profile), fields).sort([(date, -1), ("_id", -1)]).limit(limit):
+                key = _key(namespace, doc["_id"])
+                if key:
+                    yield dict(profile_name=doc[owner], record_id=key, read_only=True,
+                               stored_id=doc.get("record_id") or doc.get("experiment_id"),
+                               title=doc.get("title") or doc.get("proposal_name") or doc.get("experiment_id") or doc.get("record_id"),
+                               root_run_family_id=doc.get("root_run_family_id") or (doc.get("metadata") or {}).get("root_run_family_id"),
+                               created_at=str(doc.get(date) or ""), source="historical_mongo")
+
+
+def get(profile, key):
+    _, namespace, token = key.split("-", 2)
+    try:
+        if token.startswith("o") and ObjectId.is_valid(token[1:]):
+            identifier = ObjectId(token[1:])
+        elif token.startswith("s"):
+            identifier = base64.urlsafe_b64decode(token[1:] + "===").decode()
+        else:
+            raise ValueError
+    except ValueError:
+        raise KeyError(key) from None
+    if _key(namespace, identifier) != key:
+        raise KeyError(key)
+    with pymongo.MongoClient(get_config().mongo_url, serverSelectionTimeoutMS=2500) as client:
+        for scope, collection, owner, _ in _collections(client):
+            if scope == namespace:
+                doc = collection.find_one({**_query(owner, profile), "_id": identifier}, {"_id": 0})
+                if doc:
+                    return doc, owner == "domain"
+                break
+    raise KeyError(key)

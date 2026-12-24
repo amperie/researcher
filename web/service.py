@@ -121,6 +121,26 @@ def list_run_summaries(*, profile_name: str | None = None, limit: int = 100) -> 
     return runs[:limit]
 
 
+def saved_record_listing(profile, count):
+    from navigator.archive import identity
+    from pymongo.errors import PyMongoError
+    from web import historical
+    rows = list_run_summaries(profile_name=profile, limit=count)
+    known = {(row["profile_name"], row["record_id"]) for row in rows}
+    alerts = []
+    try:
+        rows.extend(row for row in historical.rows(profile, count)
+                    if (row["profile_name"], row["stored_id"]) not in known)
+    except PyMongoError:
+        alerts.append("Historical database discovery was incomplete. Check the database connection and read permissions.")
+    rows.sort(key=lambda row: row.get("created_at") or "", reverse=True)
+    rows = rows[:count]
+    for row in rows:
+        if row.get("root_run_family_id") and row.get("profile_name"):
+            row["family_key"] = identity(row["profile_name"], row["root_run_family_id"])
+    return {"runs": rows, "alerts": alerts}
+
+
 def _unassigned(limit, record_id=None):
     """Read only ownerless historical runs from one explicitly configured collection."""
     source = os.getenv("RESEARCHER_UNASSIGNED_SOURCE")

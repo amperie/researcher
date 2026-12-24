@@ -764,23 +764,7 @@ def resources(
             raise HTTPException(422, "Unsupported saved record listing parameters")
         if not getattr(request.app.state, "presentation_records_enabled", False):
             raise HTTPException(404, "Saved records unavailable")
-        from pymongo.errors import PyMongoError
-        from web import historical
-        count = 500 if limit is None else limit
-        rows = service.list_run_summaries(profile_name=profile, limit=count)
-        known = {(row["profile_name"], row["record_id"]) for row in rows}
-        alerts = []
-        try:
-            rows.extend(row for row in historical.rows(profile, count)
-                        if (row["profile_name"], row["stored_id"]) not in known)
-        except PyMongoError:
-            alerts.append("Historical database discovery was incomplete. Check the database connection and read permissions.")
-        rows.sort(key=lambda row: row.get("created_at") or "", reverse=True)
-        rows = rows[:count]
-        for row in rows:
-            if row.get("root_run_family_id") and row.get("profile_name"):
-                row["family_key"] = identity(row["profile_name"], row["root_run_family_id"])
-        payload = {"runs": rows, "alerts": alerts}
+        payload = service.saved_record_listing(profile, 500 if limit is None else limit)
     rows, alerts = [], list(payload.get("alerts", []))
     seen = set()
     for item in payload.get("runs", []):

@@ -225,7 +225,7 @@ async function load(refresh=false){
    if(rev!==revision)return
    warnings[k]=data.alerts||[]
    sources[k]=data.runs.map(r=>k==='workspace'?r:k==='archive'?{...r,kind:'Archive',status:'recorded'}:
-     {id:'record-'+r.profile_name+'-'+r.record_id,title:(r.proposal_name==="pipeline run"?"":r.proposal_name)||r.title||r.research_direction||r.experiment_id||r.record_id,profile:r.profile_name,last:r.created_at,status:r.source==='pipeline_memory'?'recorded':'succeeded',kind:'Record',record:r})
+     {id:'record-'+r.profile_name+'-'+r.record_id,title:(r.proposal_name==="pipeline run"?"":r.proposal_name)||r.title||r.research_direction||r.experiment_id||r.record_id,profile:r.profile_name,last:r.created_at,status:r.read_only||r.source==='pipeline_memory'?'recorded':'succeeded',kind:'Record',record:r})
   }catch(e){if(rev===revision)warnings[k]=[label(k)+' unavailable. Other sources remain accessible.']}
   finally{if(rev===revision){loading--;merge()}}
  }))

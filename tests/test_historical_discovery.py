@@ -3,8 +3,10 @@ from unittest.mock import patch
 import mongomock
 import pytest
 from bson import ObjectId
+from fastapi.testclient import TestClient
 
 from web import historical, service
+from web.app import app
 
 
 def test_read_without_profiles(monkeypatch):
@@ -17,6 +19,13 @@ def test_read_without_profiles(monkeypatch):
     with patch.object(historical.pymongo, "MongoClient", return_value=client):
         rows = list(historical.rows(None, 10))
         assert {row["stored_id"] for row in rows} == {"trial", "memo"}
+        monkeypatch.setattr(service, "list_profiles", lambda: [])
+        with TestClient(app) as http:
+            legacy = http.get("/api/runs?limit=500").json()
+            current = http.get("/api/presentation/v1/resources?source=record").json()
+            assert legacy["alerts"] == current["alerts"] == []
+            assert legacy["runs"] == [row["legacy"] for row in current["runs"]]
+            assert len(legacy["runs"]) == 2
         for row in rows:
             key = row["record_id"]
             record = service.get_run_bundle("old", key)["run"]["record"]

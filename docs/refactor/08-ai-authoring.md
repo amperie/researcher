@@ -1,0 +1,15 @@
+# Phase 8 — AI extension authoring and contract gates
+
+Phase 7 frontend componentization and arbitrary widget registration are explicitly deferred. This phase adds an opt-in data-only contract to the existing Explorer, not a new UI architecture.
+
+- Installed public `researcher-contract` command lists schemas and performs read-only provider/campaign/journal/view checks; profile-local static graph checker preflights stage declarations.
+- `researcher/view/1` explicitly opts new manifests into strict data, numeric meaning, bounded inline size, series/artifact links, prediction rows and outer method checks. Invalid successful replies preserve uncertain reservations, including parser failures; legacy manifests keep v1 behavior. Historic malformed journal presentation has a tolerant read-side projection; original journal data is not edited.
+- Guides cover provider, domain/profile, typed stage, runner, memory/artifact and current presentation boundaries, signed neither as security isolation nor arbitrary UI widget support. Runnable independent examples for Python→Node, local CPU batch, graph stage, domain/memory hook. External AGENTS/CLAUDE starters and CI example gates. Existing architecture and storage-import tests remain in force.
+- Clean-room author used only public docs, SDK, schemas and examples, with zero core edits. Built novel rainfall calibration provider (held-out MAE 3→1 mm on synthetic fixture), partial/full/completed campaign resume with exactly two effects, actual two-stage graph and verified checkpoint resume without repeating its two effects. Rejected undeclared state output, wrong numeric type, invalid manifest/method/capability/view; bad successful response kept pending journal. Live local HTTP tested two providers sharing the same raw ID and metric keys, separate namespaces/series, legacy no-hint data, inline and handled evidence, unknown handle 404 and malformed strict detail 404. This exercise did not independently demonstrate stripping an earlier transient view; existing SDK regression tests do.
+- Independent sweep 1 reviewed actual renderer, manifest/schema/CLI, malformed/fenced subprocess, architecture and old provider compatibility. Fixed missing profile/file alias metadata, malformed outer reply and parser-limit fences, dot-only handles, and legacy invalid detail error. Full regression also caught direct driver import/resource reads; routed these back through existing storage boundary.
+- Independent sweep 2 ran mixed runtime, actual CPU batch, stage CLI/resume with original bytes unchanged, domain protocol and local canonical persistence, 59 focused checks and the clean-room HTTP exercise. Docs corrected exact mode prompt, static profile preflight, local-only domain persistence, and disposable service/HTTP commands.
+
+552 passed in 102.14s (0:01:42)
+TOTAL                                        16144   2225   5614   1063  83.05%
+
+Gate: local test/coverage and public-only authoring passed. No live remote providers or production stores tested; real infrastructure compatibility and final browser audit remain explicit final gates. Existing v1 contracts, auth/bind policy and layout unchanged.

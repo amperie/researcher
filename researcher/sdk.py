@@ -50,18 +50,43 @@ class Plugin:
         env = {**os.environ, "PYTHONIOENCODING":"utf-8", **environment()}
         if campaign_id := current_campaign():
             env.setdefault("RESEARCHER_CAMPAIGN_ID", campaign_id)
-        result = subprocess.run(self.command, cwd=self.root, input=encode(request),
-                                capture_output=True, encoding="utf-8", timeout=self.timeout,
-                                env=env)
+        encoded_request = encode(request)
+        opted_in = self.manifest.view_contract == "researcher/view/1"
+        try:
+            result = subprocess.run(self.command, cwd=self.root, input=encoded_request,
+                                    capture_output=True, encoding="utf-8", timeout=self.timeout,
+                                    env=env)
+        except UnicodeError as exc:
+            if opted_in:
+                from .presentation import ProviderOutputError
+                raise ProviderOutputError(f"{method}: invalid UTF-8 response") from exc
+            raise
         if result.returncode:
             raise ProviderError(f"{self.manifest.path}: {method} exited with {result.returncode}")
         try:
             reply = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            exc.add_note(f"{self.manifest.path}: method {method!r} must write one JSON response to stdout")
+        except (ValueError, RecursionError) as exc:
+            if opted_in:
+                from .presentation import ProviderOutputError
+                raise ProviderOutputError(f"{method}: expected one JSON response on stdout") from exc
+            if isinstance(exc, json.JSONDecodeError):
+                exc.add_note(f"{self.manifest.path}: method {method!r} must write one JSON response to stdout")
             raise
-        if not isinstance(reply, dict) or reply.get("api") != request["api"] or "error" in reply or "result" not in reply:
+        if isinstance(reply, dict) and reply.get("api") == request["api"] and "error" in reply:
             raise ProviderError(f"{self.manifest.path}: {method} failed: {str(reply)[:500]}")
+        if not isinstance(reply, dict) or reply.get("api") != request["api"] or "result" not in reply:
+            if opted_in:
+                from .presentation import ProviderOutputError
+                raise ProviderOutputError(f"{method}: invalid response envelope")
+            raise ProviderError(f"{self.manifest.path}: {method} failed: {str(reply)[:500]}")
+        if opted_in:
+            from .presentation import ProviderOutputError, validate_reply
+            validated = validate_reply(method, reply["result"])
+            try:
+                encode(reply)
+            except (ValueError, TypeError, RecursionError) as exc:
+                raise ProviderOutputError(f"{method}: response must be finite JSON") from exc
+            return validated
         encode(reply)
         return reply["result"]
 
@@ -208,10 +233,10 @@ def run(campaign: str | os.PathLike[str], db: str | os.PathLike[str], *, limit: 
                     # A lost response can hide an already-completed external effect.
                     journal.uncertain = True
                     raise
-                except Exception:
+                except Exception as exc:
                     # Existing v1 providers may correct reported failures and resume.
                     # New providers can require explicit reconciliation on any failure.
-                    journal.uncertain = provider.spec.get("recovery_policy") == "reconcile"
+                    journal.uncertain = provider.spec.get("recovery_policy") == "reconcile" or getattr(exc, "uncertain", False)
                     raise
                 # Any failure after a successful call is an ambiguous commit, not a
                 # license to run the provider again.

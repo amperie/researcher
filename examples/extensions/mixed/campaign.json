@@ -1,0 +1,9 @@
+{
+  "api": "researcher/1",
+  "reproducibility_policy": "strict",
+  "providers": {"sampling": "python-provider.json", "reporting": "node-provider.json"},
+  "steps": [
+    {"provider": "sampling", "method": "sample", "config": {"seed": 31}},
+    {"provider": "reporting", "method": "summarize", "config": {}}
+  ]
+}

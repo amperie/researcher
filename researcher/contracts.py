@@ -7,6 +7,7 @@ from researcher.storage import FileStore
 from importlib.resources import files
 
 API_VERSION = "researcher/1"
+SCHEMA_NAMES = ("provider-v1", "campaign-v1", "request-v1", "response-v1", "experiment-result-v1", "stage-v1", "reproducibility-v1", "presentation-v1", "view-v1")
 
 
 class ContractError(ValueError):
@@ -26,6 +27,7 @@ class ProviderManifest:
     timeout: int
     recovery_policy: str = "legacy_retry"
     api: str = API_VERSION
+    view_contract: str | None = None
 
     @classmethod
     def parse(cls, path: Path, spec: Any, *, strict=False) -> "ProviderManifest":
@@ -49,7 +51,9 @@ class ProviderManifest:
         policy = spec.get("recovery_policy", "legacy_retry")
         if strict and policy not in ("reconcile", "legacy_retry"):
             invalid("recovery_policy", "expected reconcile or legacy_retry")
-        return cls(path, tuple(command), tuple(methods), timeout, policy if isinstance(policy,str) else "legacy_retry")
+        if "view_contract" in spec and spec["view_contract"] != "researcher/view/1":
+            invalid("view_contract", "expected researcher/view/1")
+        return cls(path, tuple(command), tuple(methods), timeout, policy if isinstance(policy,str) else "legacy_retry", view_contract=spec.get("view_contract"))
 
     def supports(self, *methods: str) -> bool:
         return set(methods).issubset(self.methods)
@@ -212,10 +216,9 @@ class JobResult(TypedDict, total=False):
 
 def schema(name: str) -> dict:
     """Read a versioned installed JSON Schema by exact public name."""
-    allowed = ("provider-v1", "campaign-v1", "request-v1", "response-v1", "experiment-result-v1", "stage-v1", "reproducibility-v1")
-    if name not in allowed:
-        raise ContractError(f"Unknown schema {name!r}; choose one of {allowed}")
-    return FileStore.load(files("researcher.schemas").joinpath(name + ".json"))
+    if name not in SCHEMA_NAMES:
+        raise ContractError(f"Unknown schema {name!r}; choose one of {SCHEMA_NAMES}")
+    return FileStore.resource_json(files("researcher.schemas").joinpath(name + ".json"))
 
 
 def validate_experiment_result(result: Any) -> ExperimentResult:
@@ -229,7 +232,7 @@ def validate_experiment_result(result: Any) -> ExperimentResult:
     if not isinstance(metrics, dict):
         raise ContractError("result.metrics: expected object")
     for key, value in metrics.items():
-        if not isinstance(key, str) or not key or type(value) not in (int,float) or not math.isfinite(value):
+        if not isinstance(key, str) or not key or type(value) not in (int,float) or (type(value) is float and not math.isfinite(value)):
             raise ContractError(f"result.metrics.{key}: expected finite number with nonempty metric name")
     for key in ("artifacts", "provenance", "execution_config"):
         if key in result and not isinstance(result[key], dict):

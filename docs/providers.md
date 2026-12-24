@@ -123,3 +123,9 @@ Existing v1 actor records remain observational; live Ray and SSH must be
 verified in the deployment. Synchronous execution is caller-owned; explicit
 synchronous submissions fence their attempt, and a changed request receives
 a separate result generation rather than overwriting an earlier result.
+
+For new provider authoring, see the [extension guides](extensibility/index.md)
+and opt-in [view validation](extensibility/presentation.md). A manifest with
+`"view_contract":"researcher/view/1"` enables strict checks on returned
+`_view`, queue result presentation, and direct Explorer step views; historical
+manifests without that field keep their permissive v1 behavior.

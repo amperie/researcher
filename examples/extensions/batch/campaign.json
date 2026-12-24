@@ -1,0 +1,10 @@
+{
+  "api": "researcher/1",
+  "hosts": "hosts.json",
+  "reproducibility_policy": "strict",
+  "providers": {"cpu": "provider.json"},
+  "steps": [
+    {"provider": "cpu", "method": "plan", "reduce": "collect", "config": {"seed": 17}},
+    {"provider": "cpu", "method": "summarize"}
+  ]
+}

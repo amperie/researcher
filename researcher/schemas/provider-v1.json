@@ -38,6 +38,9 @@
         "reconcile",
         "legacy_retry"
       ]
+    },
+    "view_contract": {
+      "const": "researcher/view/1"
     }
   },
   "additionalProperties": true

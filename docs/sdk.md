@@ -17,7 +17,7 @@ for step, evidence in journal_steps("example.db"):
 print(Plugin("examples/provider.json").manifest.methods)
 ```
 
-CLI equivalent: `python -m researcher examples/mae.json --db example.db --limit 1`, then remove the limit to resume. `limit` is the maximum total committed steps, not a number of additional steps. `limit=0` performs validation and returns initial/existing evidence without calling a provider. Use `run` with the same manifest, campaign and location to resume. New or deliberately modified input uses a separate DB. Version and pin code and dataset inputs yourself: the v1 campaign digest does not automatically hash worker source or data.
+CLI equivalent: `python -m researcher examples/mae.json --db example.db --limit 1`, then remove the limit to resume. `limit` is the maximum total committed steps, not a number of additional steps. `limit=0` performs validation and returns initial/existing evidence without calling a provider. Use `run` with the same manifest, campaign and location to resume. New or deliberately modified input uses a separate DB. The v1 campaign identity still hashes spec and provider metadata, not source/data bytes. Separate reproducibility manifests record bounded local input observations and optionally compare them on resume; declare and pin all other inputs yourself.
 
 ## Public entry points
 
@@ -92,3 +92,28 @@ Input evidence is immutable around a provider effect; separate post-effect `resu
 Campaign and graph profile opt-in field `reproducibility_policy: "strict"` rejects known changed or formerly known unavailable inputs before the next provider/stage effect. Default `"annotate"` records intentional variation/incomplete evidence while retaining legacy behavior. SDK campaign key rules remain unchanged (changed campaign/provider manifest config already rejected by v1). For intentional strict variation, use a fresh journal/run instead of relabeling existing evidence. Older journals lack historic manifests; later captures explicitly label legacy_incomplete. SDK records an attempt manifest under the existing fenced reservation before provider execution and atomically commits completed manifest and any trial manifests with the v1 evidence row. Failure/unknown/in-progress attempts remain inspectable; recovery rules are still those of the existing journal, not automatic replay. Historical reads return no fabricated past manifest.
 
 Graph snapshots carry a protected `reproducibility_manifest` and parallel `trial_reproducibility` ledger: each entry is {index, identity_hash, observation_hash, manifest}. Provider experiment results and provider-owned fields remain unchanged; the separate framework ledger is bound by trial identity/index, not raw output payload mutation. Resume rechecks actual compiled invocation inputs before graph stages and scientific callback preflight; unknown/invalid manifest versions are rejected, legacy snapshots annotate incomplete. Canonical stored results can include additive `framework_reproducibility` without changing raw provider payload fingerprints or retroactively rewriting old canonical records. Known execution stages bind fresh trial evidence; later enrichments retain prior trial provenance by stable identity. Existing completed legacy trials are identified as historic input not captured; present-day observations are separate, not claimed as execution-time measurements. No UI redesign or provider contract change.
+
+## AI extension authoring and contract preflight
+
+Start with [extension authoring](extensibility/index.md). The dependency-free
+installed SDK exposes a read-only command (or `python -m researcher.contract_cli`):
+
+```bash
+researcher-contract schema
+researcher-contract schema view-v1
+researcher-contract provider provider.json --require measure
+researcher-contract campaign campaign.json
+researcher-contract journal temporary.db --reproducibility
+researcher-contract view view.json
+```
+
+Use `--capability queue` or other named capability groups for an entire hook
+family; use repeated `--require` for individual declared methods. Journal state
+is omitted unless `--state` is selected. Preflight checks declarations only,
+not behavior. See the [presentation contract](extensibility/presentation.md)
+for opt-in `validate_view` and `validate_presentation`. The JSON schemas describe
+structural constraints; runtime checks also enforce unique series and files,
+cross-field numeric bounds, and encoded size limits. Existing unversioned view
+data is not retroactively strictly validated. A successful provider reply that
+fails the opt-in view contract raises `ProviderOutputError` and leaves the
+campaign reservation pending for reconciliation rather than replaying effects.

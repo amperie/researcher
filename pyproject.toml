@@ -10,6 +10,7 @@ build-backend = "setuptools.build_meta"
 
 [project.scripts]
 researcher = "researcher.__main__:main"
+researcher-contract = "researcher.contract_cli:main"
 
 [tool.setuptools]
 packages = ["researcher", "researcher.execution", "researcher.schemas"]

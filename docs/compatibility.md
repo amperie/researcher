@@ -12,3 +12,20 @@ Intentional correctness changes:
 Graph async submissions now reserve a directory and attempt before dispatch. Same request reattaches; different work needs a new job identity. Historical directories remain readable, but ambiguous active or lost attempts must be reconciled rather than overwritten. Legacy Ray actors are not upgraded in place; managed attempts use a separately named actor. Normal termination controls only the owned process/group; daemonized sessions, force-killed remote guards and unavailable actors cannot be certified remotely. For strict queue jobs, ambiguous failure requires operator reconciliation; jobs without the setting retain legacy retry semantics.
 
 Stop old writers before upgrading a journal. Back up stores/checkpoints, preserve old provider manifests, use one-version-at-a-time writers; never revert across pending reservations without first reconciling external effects. No production store migration or deployed provider test has been performed here; use sanitized copies for validation. The original git branch remains available. See individual [phase records](refactor/) for specific recovery and remaining compatibility gaps.
+
+## Additive extension changes
+
+A new named contract starts with a published, versioned schema, supported
+entry points, ownership rules, failure semantics and valid/invalid fixtures.
+Introduce it as opt-in when it adds validation; preserve old wire payloads,
+historic records, routes and calling patterns. If existing meanings must
+change incompatibly, propose a new API version and a coexisting compatibility
+adapter. Document conversion, rollback and dual-version tests; do not retire
+old APIs without explicit owner approval and a verified migration.
+
+Managed storage and reproducibility sidecars preserve old scientific result
+shape and historic identifiers. The new canonical stores must be backed up
+and their pending projections reconciled before rollback. Reproducibility
+strict mode and durable artifact spool are opt-in. Use the [extension
+authoring index](extensibility/index.md), run old fixtures and new negative
+cases in CI, and maintain the dependency-free base SDK.

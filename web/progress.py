@@ -340,7 +340,8 @@ def detail(key:str):
         path = journals()[key[8:]]
         steps = []
         for i, state in CampaignJournal(path).steps():
-            view=state.pop("_view",{})
+            from researcher.presentation import legacy_view
+            view=legacy_view(state.pop("_view",{}))
             steps.append(step(view.get("title",f"Step {i}"),str(i),"recorded",view.get("summary",""),
                 state=state,output=state,metrics=view.get("metrics",{}),presentation=view.get("presentation",{}),
                 total=view.get("total"),files=view.get("files",[])))
@@ -391,6 +392,8 @@ def extension(key, method, **params):
             try:
                 data=safe(plugin.call(method,key=name,**params))
                 if method=="explorer.detail":
+                    if not isinstance(data, dict):
+                        raise ValueError("Invalid evidence detail")
                     if data.get("projection")=="history":
                         return timeline(key,[(None,data["profile"],data["title"],item) for item in data["snapshots"]])
                     if data.get("projection")=="execution":
@@ -400,7 +403,7 @@ def extension(key, method, **params):
                 return data
             except TimeoutExpired as exc:
                 raise HTTPException(504, "Evidence provider timed out") from exc
-            except (ValueError,RuntimeError,OSError):
+            except (ValueError,RuntimeError,OSError,TypeError,KeyError,AttributeError,OverflowError):
                 break
     raise HTTPException(404,"Unavailable evidence")
 

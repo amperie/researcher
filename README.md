@@ -31,3 +31,11 @@ Trial 12 compares both predictions on 120 unseen samples. The line’s mean abso
 Start with a brainstorm if the question is still open, or bring an existing plan straight to implementation. A model researcher might test whether activation patterns predict unreliable answers. A trading researcher might compare an entry rule with and without a market filter across successive time periods.
 
 [Campaign examples](examples/) · [Developer guide](docs/getting-started.md) · [Provider interface](docs/providers.md)
+
+### Building extensions
+
+Start with the [AI-oriented extension authoring guide](docs/extensibility/index.md)
+and runnable examples in `examples/extensions/`. Validate new manifests,
+campaigns, and evidence views with the installed `researcher-contract` command.
+The existing Explorer remains a data-driven consumer; arbitrary frontend code
+registration is not part of the supported extension interface.

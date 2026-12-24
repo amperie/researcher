@@ -32,6 +32,11 @@ class FileStore:
         return json.loads(FileStore.text(path, encoding="utf-8-sig"))
 
     @staticmethod
+    def resource_json(resource):
+        """Read an installed package resource, including zipped distributions."""
+        return json.loads(resource.read_text(encoding="utf-8"))
+
+    @staticmethod
     def binary(path):
         return Path(path).read_bytes()
 

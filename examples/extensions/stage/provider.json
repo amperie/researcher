@@ -1,0 +1,8 @@
+{
+  "api": "researcher/1",
+  "version": "1.0",
+  "command": ["{python}", "worker.py"],
+  "methods": ["measure", "report"],
+  "timeout": 10,
+  "recovery_policy": "reconcile"
+}

@@ -133,3 +133,6 @@ AI title but navigation is bound to actual archive and in-range coordinates.
 No mandatory remote-only test was fabricated. Push and deployment decisions
 are left to the owner. No new provider-side work is required for legacy plugins;
 see the optional native migration contract and retained rollback route.
+
+See the [follow-up release audit](07-followup-release-audit.md) for additional
+static/adversarial sweeps, measured UI performance and rendered usability tests.

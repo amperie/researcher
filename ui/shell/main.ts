@@ -8,6 +8,7 @@ import type {
 import { api, sameScope } from "../api/client.js";
 import { createTools, type ToolContext } from "../diagnostics/tools.js";
 import { renderPresentation } from "../presentation/render.js";
+import { compilePlan, reachableEvidence } from "../presentation/plan.js";
 import type { RenderContext } from "../presentation/types.js";
 import {
   buildLibrary, campaignRoots, entryProfile, isAttention, isLive, matches, recordMetric,
@@ -92,8 +93,11 @@ function preferences(): NavigationPrefs {
     const raw = localStorage.getItem("researcher.semantic.navigation.v1")
       || localStorage.getItem("researcher.navigation.v1");
     const parsed = raw ? JSON.parse(raw) : {};
-    return { all: parsed.all === true, open: typeof parsed.open === "object" && parsed.open ? parsed.open : {} };
-  } catch { return {all:false,open:{}}; }
+    const open=Object.create(null) as Record<string,boolean>;
+    if(parsed.open&&typeof parsed.open==="object"&&!Array.isArray(parsed.open))
+      for(const [key,value] of Object.entries(parsed.open))if(typeof value==="boolean")open[key]=value;
+    return { all: parsed.all === true, open };
+  } catch { return {all:false,open:Object.create(null)}; }
 }
 const navPrefs = preferences();
 function persistNav() {
@@ -139,12 +143,6 @@ function requestFor(entry: LibraryEntry, view: SemanticView = "overview"): Resou
   if (entry.loop !== undefined) req.loop = entry.loop;
   if (entry.step !== undefined) req.step = entry.step;
   return req;
-}
-
-function isSelected(entry: LibraryEntry): boolean {
-  // An explicit stage may not have a trial row. Mark its owning run selected
-  // instead of pretending the detail is disconnected from the library.
-  return findSelected()?.id===entry.id;
 }
 
 function filters(): Filters {
@@ -229,9 +227,9 @@ function branch(key: string, label: string, children: Node[], open: boolean): HT
   return d;
 }
 
-function rowLink(entry: LibraryEntry): HTMLAnchorElement {
+function rowLink(entry: LibraryEntry, selectedId?: string): HTMLAnchorElement {
   const a=node("a","ui-row");a.href=resourceHref(requestFor(entry));a.dataset.rowId=entry.id;
-  if(isSelected(entry))a.setAttribute("aria-current","page");
+  if(selectedId===entry.id)a.setAttribute("aria-current","page");
   const title=node("span","ui-row-title",titleText(entry));title.title=titleText(entry);
   const metadata=node("span","ui-row-meta");
   const kind=node("span",undefined,string(entry.row.kind) || sourceLabel(entry));
@@ -268,7 +266,11 @@ function renderLibrary() {
     navPrefs.open[category]=true;
   }
   const retained = new Set(recent.map(e=>e.id));
-  if(!navPrefs.all) {
+  // A very deep provider hierarchy is not a usable nested control. Keep
+  // every run searchable and navigable, with exact relationships available
+  // in its detail, and avoid recursive DOM construction/overflow.
+  const deepTree=!navPrefs.all&&recent.some(e=>(library.depths.get(e.id)??0)>20);
+  if(!navPrefs.all&&!deepTree) {
     for(const id of [...retained]){
       let p=library.byId.get(id)?.parent;
       while(p&&!retained.has(p)){retained.add(p);p=library.byId.get(p)?.parent;}
@@ -279,15 +281,18 @@ function renderLibrary() {
   const scrollOwner=matchMedia("(min-width: 901px)").matches?runList:sidebar;
   const focusedRow=focused?.rowId, focusedBranch=focused?.branch, offset=scrollOwner.scrollTop;
   const parts: Node[]=[];
-  if(navPrefs.all){for(const e of recent)parts.push(rowLink(e));}
+  if(navPrefs.all||deepTree){
+    if(deepTree)parts.push(node("p","ui-muted","This run hierarchy is too deep for a readable tree. Showing matching runs; exact relationships remain available in each run."));
+    for(const e of recent)parts.push(rowLink(e,selected?.id));
+  }
   else {
     function treeEntry(entry: LibraryEntry): Node | undefined {
       if(!retained.has(entry.id))return undefined;
       const children=(library.groups.get(entry.id)||[]).map(treeEntry).filter((n):n is Node=>n!==undefined);
-      if(!children.length)return rowLink(entry);
+      if(!children.length)return rowLink(entry,selected?.id);
       const group=node("div","ui-family");
-      const expanded = filtered || openPreference(entry.id, children.some(c=>c instanceof HTMLElement&&(c.matches("[aria-current='page']")||!!c.querySelector("[aria-current='page']"))) || (library.groups.get(entry.id)||[]).some(c=>isSelected(c)||isLive(c.row.status)),entry.row.legacy_id);
-      group.append(rowLink(entry),branch(entry.id,"Related runs",children,expanded));
+      const expanded = filtered || openPreference(entry.id, children.some(c=>c instanceof HTMLElement&&(c.matches("[aria-current='page']")||!!c.querySelector("[aria-current='page']"))) || (library.groups.get(entry.id)||[]).some(c=>c.id===selected?.id||isLive(c.row.status)),entry.row.legacy_id);
+      group.append(rowLink(entry,selected?.id),branch(entry.id,"Related runs",children,expanded));
       return group;
     }
     const campaigns:Node[]=[], standalone:Node[]=[], unlinked:Node[]=[];
@@ -522,15 +527,17 @@ function navigateLink(link:ResourceLink){
 }
 
 function scopeActionContext(ctx:ToolContext): RenderContext{
+  const plan=compilePlan(ctx.response.presentation);
   const active=()=>ctx.response===response&&requestMatches(currentRequest,ctx.request);
   const actionAllowed=(action:SemanticAction):boolean=>{
-    const declared=ctx.response.presentation.actions.find(a=>a.id===action.id);
+    const declared=plan.actions.get(action.id);
     if(!active()||!declared||declared.availability!=="available"||declared.kind!==action.kind
       ||declared.resource_ref!==action.resource_ref||declared.target_ref!==action.target_ref)return false;
     if(action.kind==="open_resource"||action.kind==="open_record")return !!action.target_ref&&!!linkFor(ctx.response,action.target_ref);
-    if(action.kind==="open_artifact")return !!action.target_ref&&ctx.response.presentation.models.some(m=>
-      (m.type==="artifact_list"||m.type==="evidence_list")&&m.items.some(i=>i.ref===action.target_ref&&!!i.handle
-      &&i.availability!=="unavailable"&&i.availability!=="expired"&&i.availability!=="pending"));
+    if(action.kind==="open_artifact"){
+      const item=action.target_ref?reachableEvidence(plan,action.target_ref):undefined;
+      return !!item?.handle&&!["unavailable","expired","pending"].includes(item.availability??"");
+    }
     return action.kind==="copy_link"||action.kind==="refresh";
   };
   return {
@@ -634,7 +641,7 @@ function renderNotices(data:ResourceResponse,stale?:string){
   if(currentNavigationNotice)messages.push(node("p","ui-alert",currentNavigationNotice));
   if(stale)messages.push(node("p","ui-alert",stale));
   if(data.native_attempted&&data.fallback)messages.push(node("p","ui-alert","Native presentation was unavailable. Showing normalized original evidence."));
-  if(data.presentation.state!=="ready"&&data.presentation.state_reason)messages.push(node("p","ui-alert",data.presentation.state_reason));
+  if(data.presentation.state!=="ready"&&typeof data.presentation.state_reason==="string"&&data.presentation.state_reason)messages.push(node("p","ui-alert",data.presentation.state_reason));
   if(data.issues.length||data.unavailable_sections.length){
     const details=node("details","ui-issues");
     details.append(node("summary",undefined,"Presentation notes"));

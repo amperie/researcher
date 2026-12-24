@@ -157,6 +157,24 @@ function collectRefs(m: SemanticModel): string[] {
   return refs;
 }
 
+/** Only the validated, rendered models or validated actions may surface an
+ * evidence handle. The server still rechecks authorization and revision. */
+export function reachableEvidence(plan: RenderPlan, ref: string): SemanticEvidenceItem|undefined {
+  if(plan.fallback)return undefined;
+  const declared=plan.items.get(ref);
+  if(declared?.type!=="evidence")return undefined;
+  for(const {model} of plan.sections){
+    if(collectRefs(model).includes(ref))return declared.item;
+    if((model.type==="evidence_list"||model.type==="artifact_list")&&model.items.some(item=>item.ref===ref))return declared.item;
+    if(model.type==="timeline"&&model.events.some(item=>item.ref===ref))return declared.item;
+    if(model.type==="diagnostics"&&model.items.some(item=>item.ref===ref))return declared.item;
+  }
+  for(const action of plan.actions.values())if(
+    ["open_artifact","download_artifact","open_resource","open_record"].includes(action.kind)&&
+    action.availability==="available"&&action.target_ref===ref)return declared.item;
+  return undefined;
+}
+
 export function compilePlan(input: unknown): RenderPlan {
   const issues: PlanIssue[] = [];
   const models = new Map<string, SemanticModel>(), actions = new Map<string, SemanticAction>();
@@ -166,6 +184,7 @@ export function compilePlan(input: unknown): RenderPlan {
   if (!obj(input) || input.api !== COMPONENT_CATALOG.api || !obj(input.resource)
       || !id(input.resource.id) || !id(input.resource.revision) || !has(COMPONENT_CATALOG.resource_kinds,input.resource.kind)
       || !has(COMPONENT_CATALOG.views,input.view) || !text(input.title) || !has(COMPONENT_CATALOG.states,input.state)
+      || (input.state!=="ready"?!text(input.state_reason):input.state_reason!==undefined&&!text(input.state_reason))
       || !array(input.models,COMPONENT_CATALOG.limits.models) || !array(input.sections,COMPONENT_CATALOG.limits.sections)
       || !array(input.actions,COMPONENT_CATALOG.limits.actions)) {
     issues.push({id:null,reason:"Presentation is unavailable or uses an unsupported declaration. Open original evidence."});

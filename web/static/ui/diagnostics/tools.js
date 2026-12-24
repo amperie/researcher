@@ -1,3 +1,4 @@
+import { compilePlan, reachableEvidence } from "../presentation/plan.js";
 import { ApiError } from "../api/client.js";
 import { recordInspector } from "./record.js";
 import { archiveAskPanel, systemPanel } from "./management.js";
@@ -13,73 +14,6 @@ function validateContext(ctx) {
         && /^[a-f0-9]{64}$/.test(ctx.response.revision)
         && (ctx.request.loop === undefined || ctx.request.loop === selection.loop)
         && (ctx.request.step === undefined || ctx.request.step === selection.step);
-}
-function evidence(ctx, ref) {
-    // Mirror documented reachable references (including finding/metric
-    // evidence whose own list is not rendered as a section). Inert raw JSON
-    // cannot authorize a ref; the server remains the authority on retrieval.
-    const document = ctx.response.presentation;
-    const sectionModels = new Set(document.sections.map(s => s.model_ref));
-    const refs = new Set();
-    const add = (owner) => {
-        for (const value of owner.evidence_refs ?? [])
-            refs.add(value);
-    };
-    for (const model of document.models) {
-        if (!sectionModels.has(model.id))
-            continue;
-        if ("evidence_refs" in model)
-            add(model);
-        switch (model.type) {
-            case "artifact_list":
-            case "evidence_list":
-            case "resource_list":
-                for (const item of model.items)
-                    refs.add(item.ref);
-                break;
-            case "comparison_table":
-                for (const row of model.rows) {
-                    add(row);
-                    for (const cell of row.values)
-                        add(cell);
-                }
-                break;
-            case "series":
-                for (const series of model.series)
-                    for (const point of series.points)
-                        add(point);
-                break;
-            case "graph":
-                for (const item of [...model.nodes, ...model.edges])
-                    add(item);
-                break;
-            case "timeline":
-                for (const item of model.events)
-                    if (item.ref)
-                        refs.add(item.ref);
-                break;
-            case "diagnostics":
-                for (const item of model.items)
-                    if (item.ref)
-                        refs.add(item.ref);
-                break;
-        }
-    }
-    for (const action of document.actions) {
-        if (["open_artifact", "download_artifact", "open_resource", "open_record"].includes(action.kind)
-            && action.availability === "available" && action.target_ref)
-            refs.add(action.target_ref);
-    }
-    if (!refs.has(ref))
-        return undefined;
-    for (const model of document.models) {
-        if (model.type === "evidence_list" || model.type === "artifact_list") {
-            const item = model.items.find(item => item.ref === ref);
-            if (item)
-                return item;
-        }
-    }
-    return undefined;
 }
 function failure(error) {
     if (error instanceof ApiError) {
@@ -177,7 +111,7 @@ export function createTools(dialog, api, callbacks) {
         return result;
     }
     async function openArtifact(ref, label, kind, context) {
-        const item = evidence(context, ref);
+        const item = validateContext(context) ? reachableEvidence(compilePlan(context.response.presentation), ref) : undefined;
         const session = begin(item?.label ?? label, context);
         if (!validateContext(context) || !item) {
             body.append(status("This evidence is not declared by the selected presentation."));

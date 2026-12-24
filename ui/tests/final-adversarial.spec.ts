@@ -180,3 +180,68 @@ test("malformed host listing and nested trials are quarantined without hiding he
   await search.fill("Archived calibration review");
   await expect(rail.getByRole("link",{name:/Archived calibration review/}).first()).toBeVisible();
 });
+
+test("non-scalar legacy search and campaign metadata cannot strand the workspace",async({page})=>{
+  const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
+  await page.route("**/api/presentation/v1/resources?**",async route=>{
+    if(new URL(route.request().url()).searchParams.get("source")!=="workspace")return route.continue();
+    const response=await route.fetch(),data=await response.json();
+    const row=data.runs.find((row:{source:string})=>row.source==="execution");
+    expect(row).toBeTruthy();
+    row.legacy.campaign_id={toString:null};row.legacy.display_fields={object:{toString:null},tags:["synthetic-tag",42]};
+    await route.fulfill({response,json:data});
+  });
+  await page.goto(archive);await ready(page);
+  await expect(page.locator("#ui-freshness")).not.toHaveText("Loading sources…");
+  await page.getByRole("searchbox",{name:"Find a run"}).fill("synthetic-tag");
+  await expect(page.locator("#ui-run-list a[data-row-id]")).toHaveCount(1);
+  await page.getByRole("searchbox",{name:"Find a run"}).fill("Archived calibration review");
+  await expect(page.locator("#ui-run-list").getByRole("link",{name:/Archived calibration review/}).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("malformed optional presentation metadata and models preserve healthy evidence; wrong identity fails closed",async({page})=>{
+  const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
+  let wrong=false;
+  await page.route("**/api/presentation/v1/resource?**",async route=>{
+    const url=new URL(route.request().url());
+    if(url.searchParams.get("key")!=="heldout-trial")return route.continue();
+    const response=await route.fetch(),data=await response.json();
+    data.issues.push(null);data.unavailable_sections.push(null);data.links.push(null);
+    data.record_links=[null];
+    data.presentation.models.push(null);
+    if(wrong)data.presentation.resource.id="unrelated-record";
+    await route.fulfill({response,json:data});
+  });
+  await page.goto("/ui#source=provider&key=heldout-trial&view=overview");await ready(page);
+  const metric=page.locator('[data-semantic-model="metric_comparison"]');
+  await expect(metric).toBeVisible();
+  await page.getByText("Presentation notes",{exact:true}).click();
+  await expect(page.getByText(/Malformed or ambiguous host metadata was ignored/)).toBeVisible();
+  await metric.getByRole("button",{name:"Held-out arrival errors",exact:true}).click();
+  await expect(page.getByRole("dialog").getByRole("button",{name:"Download JSON",exact:true})).toBeEnabled();
+  await page.keyboard.press("Escape");
+  wrong=true;
+  await page.getByRole("button",{name:"Workflow",exact:true}).click();await ready(page);
+  await expect(page.getByText(/The presentation does not match the requested resource or view/)).toBeVisible();
+  wrong=false;
+  await page.getByRole("button",{name:"Retry selected run",exact:true}).click();await ready(page);
+  await expect(page.locator('[data-semantic-model="timeline"]')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("invalid root state reason exposes original evidence without crashing the shell",async({page})=>{
+  const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
+  await page.route("**/api/presentation/v1/resource?**",async route=>{
+    if(new URL(route.request().url()).searchParams.get("key")!=="heldout-trial")return route.continue();
+    const response=await route.fetch(),data=await response.json();
+    data.presentation.state="partial";data.presentation.state_reason={toString:null};
+    await route.fulfill({response,json:data});
+  });
+  await page.goto("/ui#source=provider&key=heldout-trial&view=overview");await ready(page);
+  await expect(page.getByRole("heading",{name:"Presentation unavailable",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Original evidence",exact:true})).toBeEnabled();
+  await page.getByRole("button",{name:"Original evidence",exact:true}).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(errors).toEqual([]);
+});

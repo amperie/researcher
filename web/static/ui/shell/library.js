@@ -36,6 +36,9 @@ function index(value) {
 function dict(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 }
+function scalar(value) {
+    return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : "";
+}
 function values(value) {
     const items = Array.isArray(value) ? value : [value];
     return items.filter((v) => typeof v === "string" || typeof v === "number").map(String).filter(Boolean);
@@ -64,13 +67,19 @@ export function buildLibrary(rows) {
     const localIndex = new Map();
     const campaigns = new Map();
     const relationships = new Map();
+    const relationshipKeys = new Map();
     const externalDestinations = new Map();
     function relate(from, target, label, external = false) {
         if (from.id === target.id)
             return;
         const found = relationships.get(from.id) || [];
-        if (!found.some(link => link.target.id === target.id && link.label === label))
+        const keys = relationshipKeys.get(from.id) ?? new Set();
+        const key = JSON.stringify([target.id, label]);
+        if (!keys.has(key)) {
+            keys.add(key);
             found.push({ target, label, external });
+        }
+        relationshipKeys.set(from.id, keys);
         relationships.set(from.id, found);
     }
     function append(map, key, entry) {
@@ -181,8 +190,9 @@ export function buildLibrary(rows) {
         }
         if (!parent)
             parent = unique(externalDestinations, entry.id);
-        if (!parent && entryProfile(entry) && old.campaign_id !== undefined) {
-            parent = unique(campaigns, namespace(entry) + "\0" + entryProfile(entry) + "\0" + String(old.campaign_id));
+        const campaignId = scalar(old.campaign_id);
+        if (!parent && entryProfile(entry) && campaignId) {
+            parent = unique(campaigns, namespace(entry) + "\0" + entryProfile(entry) + "\0" + campaignId);
         }
         if (!parent && entry.scope.source === "record" && typeof old.family_key === "string") {
             const candidate = scopedTarget("local\0history-" + old.family_key, entryProfile(entry)) || scopedTarget("archive\0" + old.family_key, entryProfile(entry));
@@ -192,17 +202,34 @@ export function buildLibrary(rows) {
         if (parent && parent.id !== entry.id)
             entry.parent = parent.id;
     }
-    // Malformed link cycles must not remove otherwise readable resources.
+    // Resolve the functional parent graph in linear time, cutting a cycle at
+    // its first visited member. Deep or malformed trees remain readable.
+    const rootsById = new Map(), depths = new Map();
     for (const entry of entries) {
-        let next = entry.parent;
-        const seen = new Set([entry.id]);
-        while (next) {
-            if (seen.has(next)) {
-                delete entry.parent;
-                break;
+        if (rootsById.has(entry.id))
+            continue;
+        const path = [], indices = new Map();
+        let current = entry;
+        while (current && !rootsById.has(current.id) && !indices.has(current.id)) {
+            indices.set(current.id, path.length);
+            path.push(current);
+            current = current.parent ? byId.get(current.parent) : undefined;
+        }
+        if (current && indices.has(current.id)) {
+            // Cut the last traversed edge; the retained chain remains acyclic.
+            delete path[path.length - 1].parent;
+        }
+        for (let i = path.length - 1; i >= 0; i--) {
+            const member = path[i], parent = member.parent ? byId.get(member.parent) : undefined;
+            if (parent && rootsById.has(parent.id)) {
+                rootsById.set(member.id, rootsById.get(parent.id));
+                depths.set(member.id, (depths.get(parent.id) ?? 0) + 1);
             }
-            seen.add(next);
-            next = byId.get(next)?.parent;
+            else {
+                delete member.parent;
+                rootsById.set(member.id, member.id);
+                depths.set(member.id, 0);
+            }
         }
     }
     const groups = new Map();
@@ -220,19 +247,10 @@ export function buildLibrary(rows) {
         else
             roots.push(entry);
     }
-    return { entries, byId, groups, roots, relationships };
+    return { entries, byId, groups, roots, relationships, rootsById, depths };
 }
 export function rootId(entry, library) {
-    const seen = new Set();
-    let current = entry;
-    while (current.parent && !seen.has(current.parent)) {
-        const parent = library.byId.get(current.parent);
-        if (!parent)
-            break;
-        seen.add(current.id);
-        current = parent;
-    }
-    return current.id;
+    return library.rootsById.get(entry.id) ?? entry.id;
 }
 export function campaignRoots(library) {
     return library.roots.filter(entry => library.groups.has(entry.id) || ["Campaign", "Research"].includes(entry.row.kind));
@@ -282,7 +300,7 @@ export function matches(entry, filters, library) {
         const parent = entry.parent ? library.byId.get(entry.parent) : undefined;
         const text = [entry.row.title, entryProfile(entry), entry.row.legacy_id, raw.subtitle, raw.coverage,
             parent?.row.title, raw.experiment_id, ...Object.values(dict(raw.display_fields))]
-            .map(x => x === null || x === undefined ? "" : String(x)).join(" ").toLowerCase();
+            .map(x => Array.isArray(x) ? x.map(scalar).join(" ") : scalar(x)).join(" ").toLowerCase();
         if (!text.includes(filters.search.toLowerCase()))
             return false;
     }

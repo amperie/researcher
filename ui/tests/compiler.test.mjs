@@ -216,3 +216,40 @@ test("saved vector projection distinguishes errors, missing and unchecked eviden
   assert.equal(chromaStatus({}),"Not checked");
   assert.equal(chromaStatus({record:{id:"saved"}}),"Present");
 });
+
+test("deep and cyclic legacy relationships remain searchable without unsafe coercion",async()=>{
+  const {buildLibrary,rootId,matches}=await import("../../web/static/ui/shell/library.js");
+  const row=(i,parent)=>({source:"execution",namespace:"",profile:"",key:"job-"+i,id:"scope-"+i,
+    legacy_id:"job-"+i,title:"Run "+i,status:"recorded",kind:"Run",last:"2026-01-01",trials:[],
+    legacy:{profile:"alpha",parent,campaign_id:{toString:null},display_fields:{malformed:{toString:null},tags:["searchable",2]}}});
+  const rows=Array.from({length:5000},(_,i)=>row(i,i?"job-"+(i-1):undefined));
+  const library=buildLibrary(rows),last=library.byId.get("scope-4999");
+  assert.equal(rootId(last,library),"scope-0");
+  assert.equal(library.depths.get(last.id),4999);
+  assert(matches(last,{search:"searchable",source:"",status:"",profile:"",year:"",campaign:"",machine:"",multi:false,metric:""},library));
+  rows[0].legacy.parent="job-4999";
+  const cyclic=buildLibrary(rows);
+  assert.equal(cyclic.roots.length,1);
+  assert.equal(cyclic.entries.length,5000);
+  assert.equal(new Set(cyclic.rootsById.values()).size,1);
+});
+
+test("actionable evidence is resolved from validated sections and actions only",async()=>{
+  const {reachableEvidence}=await import("../../web/static/ui/presentation/plan.js");
+  const d=doc();
+  const ref="predictions-12";
+  assert(reachableEvidence(compilePlan(d),ref));
+  d.models.push(null);
+  assert(reachableEvidence(compilePlan(d),ref));
+  d.models.push({id:"ambiguous",type:"artifact_list",items:[{ref,label:"Other",kind:"table",handle:"../escape"}]});
+  assert.equal(reachableEvidence(compilePlan(d),ref),undefined);
+  const hidden=doc();
+  hidden.sections=[];hidden.actions=[];
+  assert.equal(reachableEvidence(compilePlan(hidden),ref),undefined);
+});
+
+test("invalid root state reason cannot be rendered as a trusted status",()=>{
+  const d=doc();d.state="partial";d.state_reason={toString:null};
+  assert.equal(compilePlan(d).fallback,true);
+  delete d.state_reason;assert.equal(compilePlan(d).fallback,true);
+});

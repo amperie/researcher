@@ -80,9 +80,39 @@ async function requestJSON(path: string, params: Record<string, QueryValue>, sig
 }
 
 function scopeMatches(response: unknown, scope: ResourceScope): boolean {
-  return object(response) && object(response.scope)
-    && sameScope(response.scope as unknown as ResourceScope, scope)
+  return object(response) && validPublicScope(response.scope)
+    && sameScope(response.scope, scope)
     && (!scope.id || response.scope.id === scope.id);
+}
+
+function validPublicScope(value: unknown): value is ResourceScope {
+  if(!object(value)||!["source","key","namespace","profile","id","legacy_id"].every(key=>typeof value[key]==="string")
+    || !segment(value.key as string)||!/^scope-[a-f0-9]{64}$/.test(value.id as string))return false;
+  const {source,namespace,profile,key,legacy_id}=value as unknown as ResourceScope;
+  if(!["provider","history","journal","execution","archive","record"].includes(source))return false;
+  if(source==="provider"){
+    if(profile||(namespace&&!/^provider(?:0|[1-9][0-9]*)$/.test(namespace)))return false;
+    return legacy_id===(namespace?namespace+"~"+key:key);
+  }
+  if(namespace||(source==="record"?!segment(profile):!!profile))return false;
+  const prefix=source==="history"?"history-":source==="journal"?"journal-":source==="execution"?"job-":"";
+  return key.startsWith(prefix)&&legacy_id===(source==="record"?`record-${profile}-${key}`:key);
+}
+
+function validResourceLink(value:unknown, request:ResourceRequest): value is ResourceResponse["links"][number]{
+  if(!object(value)||typeof value.ref!=="string"||!value.ref||!validPublicScope(value.scope))return false;
+  const target=value.scope;
+  // An approved resource link is still bound to its own provider namespace,
+  // record profile, or the exact stage of the selected non-provider resource.
+  const current=request.scope;
+  if(current.source!==target.source||current.namespace!==target.namespace||current.profile!==target.profile)return false;
+  if(current.source!=="provider"&&current.source!=="record"&&!sameScope(current,target))return false;
+  if(value.kind==="stage")return index(value.loop)&&index(value.step);
+  return value.kind==="resource"&&value.loop===undefined&&value.step===undefined;
+}
+
+function semanticResourceId(scope:ResourceScope):string{
+  return /^(?!\.{1,2}$)[A-Za-z0-9_.:~-]{1,160}$/.test(scope.key)?scope.key:scope.id;
 }
 
 function validListedRow(value: unknown, listing: ListingSource): value is ResourceRow {
@@ -135,13 +165,34 @@ async function resources(source: ListingSource, options: ListOptions = {}, signa
 
 async function resource(request: ResourceRequest, signal?: AbortSignal): Promise<ResourceResponse> {
   const data = await requestJSON(BASE + "/resource", resourceParams(request), signal);
-  if (!object(data) || !scopeMatches(data, request.scope) || !object(data.presentation)
-    || data.presentation.view !== request.view || typeof data.revision !== "string" || !/^[a-f0-9]{64}$/.test(data.revision)
+  if (!object(data) || !scopeMatches(data, request.scope) || !validPublicScope(data.scope) || !object(data.presentation)
+    || data.presentation.view !== request.view || typeof data.presentation.title!=="string"
+    || !object(data.presentation.resource)||data.presentation.resource.id!==semanticResourceId(data.scope)
+    || typeof data.revision !== "string" || !/^[a-f0-9]{64}$/.test(data.revision)
     || !validSelection(data.selection, request)
+    || !["fallback","native_attempted","original_evidence_available"].every(key=>typeof data[key]==="boolean")
     || !Array.isArray(data.links) || !Array.isArray(data.issues) || !Array.isArray(data.unavailable_sections)) {
     throw new ApiError(422, "The presentation does not match the requested resource or view.");
   }
-  return data as unknown as ResourceResponse;
+  // Optional metadata must never strand a healthy presentation. Ignore
+  // malformed or ambiguous links (even if one competitor is well-formed)
+  // and retain the original evidence and valid siblings.
+  const counts=new Map<string,number>();
+  for(const link of data.links)if(object(link)&&typeof link.ref==="string")counts.set(link.ref,(counts.get(link.ref)??0)+1);
+  const links=data.links.filter(link=>validResourceLink(link,request)&&counts.get(link.ref)===1);
+  const rawRecords=Array.isArray(data.record_links)?data.record_links:[];
+  const record_links=rawRecords.filter(link=>validPublicScope(link)&&link.source==="record");
+  const issues=data.issues.filter(issue=>object(issue)&&typeof issue.path==="string"&&typeof issue.message==="string");
+  const unavailable_sections=data.unavailable_sections.filter(item=>object(item)&&(item.id===null||typeof item.id==="string")&&typeof item.reason==="string");
+  const correctLegacy=typeof data.legacy_link==="string"&&data.legacy_link.startsWith("/#")&&
+    new URLSearchParams(data.legacy_link.slice(2)).get("run")===data.scope.legacy_id;
+  if(links.length!==data.links.length||record_links.length!==rawRecords.length||
+    (data.record_links!==undefined&&!Array.isArray(data.record_links))||issues.length!==data.issues.length||
+    unavailable_sections.length!==data.unavailable_sections.length||!correctLegacy){
+    issues.push({path:"/",message:"Malformed or ambiguous host metadata was ignored; valid evidence remains available."});
+  }
+  return {...data,links,record_links,issues,unavailable_sections,legacy_link:correctLegacy?data.legacy_link:"/"} as unknown as ResourceResponse;
+
 }
 
 async function original(scope: ResourceScope, signal?: AbortSignal): Promise<OriginalResponse> {

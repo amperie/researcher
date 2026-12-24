@@ -21,6 +21,8 @@ export interface Library {
   groups: Map<string, LibraryEntry[]>;
   roots: LibraryEntry[];
   relationships: Map<string, Relationship[]>;
+  rootsById: Map<string, string>;
+  depths: Map<string, number>;
 }
 
 export interface Filters {
@@ -85,6 +87,10 @@ function dict(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function scalar(value: unknown): string {
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : "";
+}
+
 function values(value: unknown): string[] {
   const items = Array.isArray(value) ? value : [value];
   return items.filter((v): v is string | number => typeof v === "string" || typeof v === "number").map(String).filter(Boolean);
@@ -110,11 +116,15 @@ export function buildLibrary(rows: ResourceRow[]): Library {
   const localIndex = new Map<string, LibraryEntry[]>();
   const campaigns = new Map<string, LibraryEntry[]>();
   const relationships = new Map<string, Relationship[]>();
+  const relationshipKeys = new Map<string, Set<string>>();
   const externalDestinations = new Map<string, LibraryEntry[]>();
   function relate(from: LibraryEntry, target: LibraryEntry, label: string, external=false) {
     if(from.id===target.id)return;
     const found=relationships.get(from.id)||[];
-    if(!found.some(link=>link.target.id===target.id && link.label===label))found.push({target,label,external});
+    const keys=relationshipKeys.get(from.id)??new Set<string>();
+    const key=JSON.stringify([target.id,label]);
+    if(!keys.has(key)){keys.add(key);found.push({target,label,external});}
+    relationshipKeys.set(from.id,keys);
     relationships.set(from.id,found);
   }
   function append(map: Map<string, LibraryEntry[]>, key: string, entry: LibraryEntry) {
@@ -219,8 +229,9 @@ export function buildLibrary(rows: ResourceRow[]): Library {
       if (candidate && entryProfile(candidate) === entryProfile(entry)) parent = candidate;
     }
     if (!parent) parent=unique(externalDestinations,entry.id);
-    if (!parent && entryProfile(entry) && old.campaign_id !== undefined) {
-      parent = unique(campaigns, namespace(entry) + "\0" + entryProfile(entry) + "\0" + String(old.campaign_id));
+    const campaignId=scalar(old.campaign_id);
+    if (!parent && entryProfile(entry) && campaignId) {
+      parent = unique(campaigns, namespace(entry) + "\0" + entryProfile(entry) + "\0" + campaignId);
     }
     if (!parent && entry.scope.source === "record" && typeof old.family_key === "string") {
       const candidate = scopedTarget("local\0history-" + old.family_key,entryProfile(entry)) || scopedTarget("archive\0" + old.family_key,entryProfile(entry));
@@ -228,14 +239,29 @@ export function buildLibrary(rows: ResourceRow[]): Library {
     }
     if (parent && parent.id !== entry.id) entry.parent = parent.id;
   }
-  // Malformed link cycles must not remove otherwise readable resources.
-  for (const entry of entries) {
-    let next = entry.parent;
-    const seen = new Set([entry.id]);
-    while (next) {
-      if (seen.has(next)) { delete entry.parent; break; }
-      seen.add(next);
-      next = byId.get(next)?.parent;
+  // Resolve the functional parent graph in linear time, cutting a cycle at
+  // its first visited member. Deep or malformed trees remain readable.
+  const rootsById=new Map<string,string>(),depths=new Map<string,number>();
+  for(const entry of entries){
+    if(rootsById.has(entry.id))continue;
+    const path:LibraryEntry[]=[],indices=new Map<string,number>();
+    let current:LibraryEntry|undefined=entry;
+    while(current&&!rootsById.has(current.id)&&!indices.has(current.id)){
+      indices.set(current.id,path.length);path.push(current);
+      current=current.parent?byId.get(current.parent):undefined;
+    }
+    if(current&&indices.has(current.id)){
+      // Cut the last traversed edge; the retained chain remains acyclic.
+      delete path[path.length-1]!.parent;
+    }
+    for(let i=path.length-1;i>=0;i--){
+      const member=path[i]!, parent=member.parent?byId.get(member.parent):undefined;
+      if(parent&&rootsById.has(parent.id)){
+        rootsById.set(member.id,rootsById.get(parent.id)!);
+        depths.set(member.id,(depths.get(parent.id)??0)+1);
+      }else{
+        delete member.parent;rootsById.set(member.id,member.id);depths.set(member.id,0);
+      }
     }
   }
   const groups = new Map<string, LibraryEntry[]>();
@@ -252,18 +278,11 @@ export function buildLibrary(rows: ResourceRow[]): Library {
     }
     else roots.push(entry);
   }
-  return { entries, byId, groups, roots, relationships };
+  return { entries, byId, groups, roots, relationships, rootsById, depths };
 }
 
 export function rootId(entry: LibraryEntry, library: Library): string {
-  const seen = new Set<string>();
-  let current = entry;
-  while (current.parent && !seen.has(current.parent)) {
-    const parent = library.byId.get(current.parent);
-    if (!parent) break;
-    seen.add(current.id); current = parent;
-  }
-  return current.id;
+  return library.rootsById.get(entry.id)??entry.id;
 }
 
 export function campaignRoots(library: Library): LibraryEntry[] {
@@ -303,7 +322,7 @@ export function matches(entry: LibraryEntry, filters: Filters, library: Library)
     const parent = entry.parent ? library.byId.get(entry.parent) : undefined;
     const text = [entry.row.title, entryProfile(entry), entry.row.legacy_id, raw.subtitle, raw.coverage,
       parent?.row.title, raw.experiment_id, ...Object.values(dict(raw.display_fields))]
-      .map(x => x === null || x === undefined ? "" : String(x)).join(" ").toLowerCase();
+      .map(x=>Array.isArray(x)?x.map(scalar).join(" "):scalar(x)).join(" ").toLowerCase();
     if (!text.includes(filters.search.toLowerCase())) return false;
   }
   return true;

@@ -105,3 +105,16 @@ test("missing artifact is explicit and returns focus to the selected evidence",a
   await page.keyboard.press("Escape");
   await expect(prediction).toBeFocused();
 });
+
+test("workflow cards open the selected stage evidence", async ({page})=>{
+  await page.goto("/ui");
+  await choose(page,legacyTitle);
+  await page.getByRole("button",{name:"Workflow",exact:true}).click();
+  const card=page.locator(".ui-stage-card:enabled").first();
+  await expect(card).toBeVisible();
+  await card.click();
+  const dialog=page.getByRole("dialog",{name:"Stage evidence"});
+  await expect(dialog.getByText("Complete stage record",{exact:true})).toBeVisible();
+  await dialog.getByRole("button",{name:"Close",exact:true}).click();
+  await expect(page.locator(".ui-workflow-map")).toBeVisible();
+});

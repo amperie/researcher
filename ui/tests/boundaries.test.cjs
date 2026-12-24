@@ -65,7 +65,7 @@ test("generated runtime and unregistered files cannot sidestep source checks", t
   f.src("semantic-components/hidden.js", "fetch('/api')");
   f.src("plugin-ui/hack.ts", "export {}");
   f.pub("plugin-ui/hack.js", "fetch('/api')");
-  const errors=f.check().join("\n");
+  const errors=f.check().join("\n").replaceAll("\\", "/");
   assert.match(errors, /semantic-components\/hidden.js: unsupported runtime source/);
   assert.match(errors, /plugin-ui\/hack.ts: unsupported runtime source/);
   assert.match(errors, /plugin-ui\/hack.js: served executable has no registered TypeScript source/);
@@ -75,7 +75,7 @@ test("markup and executable elements forbidden, including second HTML entry", t 
   f.src("semantic-components/markup.ts", 'node["inner"+"HTML"]="<script>evil</script>"; document.createElement("script"); const build=Function;');
   f.pub("index.html", '<script type="module" src="/static/ui/shell/main.js"></script><script>alert(1)</script><button onclick="alert(2)">Action</button>');
   f.pub("other.html", '<script src="/other.js"></script>');
-  const errors=f.check().join("\n");
+  const errors=f.check().join("\n").replaceAll("\\", "/");
   assert.match(errors, /untrusted markup execution boundary/);
   assert.match(errors, /executable\/provider-controlled element/);
   assert.match(errors, /runtime code\/markup generation/);

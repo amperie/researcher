@@ -14,7 +14,11 @@ from typing import Any
 
 
 def _signature(path):
-    stat = os.stat(path)
+    if os.name == "nt":
+        with open(path, "rb") as handle:
+            stat = os.fstat(handle.fileno())
+    else:
+        stat = os.stat(path)
     # Include inode/device for atomic replacements and ctime for in-place
     # updates even when a writer restores the original mtime.
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns

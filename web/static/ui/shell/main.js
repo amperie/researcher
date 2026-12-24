@@ -628,6 +628,40 @@ function renderSelection(data, req) {
         void navigate({ scope: currentRequest.scope, view: currentRequest.view }, { push: true, focus: false }); });
     whole.disabled = !data.selection.explicit;
     host.replaceChildren(loopLabel, stepLabel, previous, next, whole);
+    if (req.view === "workflow" && data.selection.kind !== "record_sections" && li !== null) {
+        const map = node("details", "ui-workflow-map");
+        map.open = true;
+        map.append(node("summary", undefined, "Researcher workflow"));
+        const rail = node("div", "ui-stage-rail");
+        rail.setAttribute("aria-label", "Stages of the selected loop");
+        const timeline = data.presentation.models.find(m => m.type === "timeline");
+        const entries = steps.map((s, index) => ({ key: s.stage, label: s.stage || s.title, index, status: s.status }));
+        if (timeline?.type === "timeline") {
+            // Insert declared, unobserved stages without conflating them with snapshot evidence.
+            for (const [i, event] of timeline.events.entries()) {
+                if (!event.observed && !entries.some(s => s.key === event.id)) {
+                    entries.splice(i, 0, { key: event.id, label: event.id, index: -1, status: "No evidence" });
+                }
+            }
+        }
+        for (const [i, stage] of entries.entries()) {
+            const recorded = stage.index >= 0;
+            const label = stage.label.replace(/[_-]+/g, " ");
+            const card = button(label.charAt(0).toUpperCase() + label.slice(1), () => {
+                const request = stageRequest(li, stage.index, "workflow");
+                if (request)
+                    void navigate(request, { push: true, focus: false, stageEvidence: true });
+            }, "ui-stage-card");
+            card.disabled = !recorded;
+            card.setAttribute("aria-current", String(recorded && stage.index === si));
+            card.append(node("small", undefined, recorded ? "1 event · " + (stage.status || "recorded") : "No evidence"));
+            if (i)
+                rail.append(node("span", "ui-stage-arrow", recorded && entries[i - 1].index >= 0 ? "→" : ""));
+            rail.append(card);
+        }
+        map.append(rail);
+        host.prepend(map);
+    }
 }
 function linkFor(data, ref) {
     return data.links.find(l => l.ref === ref && (l.kind === "stage" || l.kind === "resource") && l.scope);
@@ -877,6 +911,8 @@ async function navigate(request, options = {}) {
             else
                 control?.focus({ preventScroll: true });
         }
+        if (options.stageEvidence)
+            void tools.openOriginal({ request: canonical, response: data }, "stage");
         if (options.pane === "changes" || options.pane === "state")
             tools.openOriginal({ request: canonical, response: data }, options.pane);
         else if (options.openRecord && canonical.scope.source === "record")

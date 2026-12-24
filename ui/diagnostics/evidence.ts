@@ -75,6 +75,20 @@ export function downloadJSON(value: unknown, label: string): void {
   }
 }
 
+export function stageEvidencePanel(value:unknown):HTMLElement {
+  const fields = object(value);
+  if (typeof value === "string") return el("pre",value,"ui-stage-text");
+  if (!Object.keys(fields).length) return rawJSON(value);
+  const panel = el("div");
+  for (const [key, item] of Object.entries(fields)) {
+    const field = el("details");
+    field.open = typeof item === "string" && item.length < 3200;
+    field.append(el("summary",key.replace(/_/g," ")),
+      typeof item === "string" ? el("pre",item,"ui-stage-text") : rawJSON(item));
+    panel.append(field);
+  }
+  return panel;
+}
 export function jsonPanel(value: unknown, label: string): HTMLElement {
   const panel = el("section", undefined, "ui-tool-panel");
   panel.append(button("Download JSON", () => downloadJSON(value, label)), rawJSON(value));

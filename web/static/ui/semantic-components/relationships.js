@@ -70,7 +70,7 @@ export function renderGraph(m, ctx) {
     else if (ctx.mode !== "list")
         root.append(muted("Node and edge list shown for readability."));
     const nodes = new Map(m.nodes.map(n => [n.id, n]));
-    const { wrapper, body } = tableWrap("Relationships", ["Source", "Relation", "Target"]);
+    const { wrapper, body } = tableWrap("Relationship details", ["Source", "Relation", "Target"]);
     for (const edge of m.edges) {
         const row = el("tr");
         const relation = cell(edge.label);

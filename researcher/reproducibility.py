@@ -127,9 +127,12 @@ def file_evidence(path: Any, *, root: Path | None = None) -> dict:
                 digest.update(chunk)
             finished = os.fstat(stream.fileno())
         after = target.stat()
-        if (read != after.st_size or any(getattr(before, key) != getattr(info, key)
+        # Windows path stat and handle stat can report different ctime meanings.
+        # Compare ctime within each source and all other fields across both.
+        if (before.st_ctime_ns != after.st_ctime_ns or opened.st_ctime_ns != finished.st_ctime_ns
+            or read != after.st_size or any(getattr(before, key) != getattr(info, key)
             for info in (opened, finished, after)
-            for key in ("st_size", "st_mtime_ns", "st_ctime_ns", "st_dev", "st_ino"))):
+            for key in ("st_size", "st_mtime_ns", "st_dev", "st_ino"))):
             return unknown("local file changed during hashing")
         return known({"sha256": digest.hexdigest(), "bytes": read})
     except (OSError, ValueError, RuntimeError):

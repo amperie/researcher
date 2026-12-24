@@ -373,3 +373,13 @@ progress { width:100%; height:12px; accent-color:var(--accent); }
 @media (min-width:901px) and (min-height:650px) {
   .ui-library-header { flex-shrink:0; max-height:65%; }
 }
+
+.ui-workflow-map { flex:1 0 100%; min-width:0; max-width:100%; padding:12px; border:1px solid #c9d5e1; border-radius:8px; background:white; }
+.ui-workflow-map summary { font-weight:700; cursor:pointer; }
+.ui-stage-rail { display:flex; align-items:stretch; overflow-x:auto; padding:12px 2px 8px; }
+.ui-stage-rail .ui-stage-card { flex:0 0 auto; text-align:left; border:1px solid #bdcbd8; color:#116b61; font-weight:650; padding:8px 12px; }
+.ui-stage-card small { display:block; font-weight:400; color:#455c73; }
+.ui-stage-card[aria-current="true"] { background:#e8f5f2; border-color:#116b61; }
+.ui-stage-rail .ui-stage-card:disabled { border-style:dashed; color:#536579; }
+.ui-stage-arrow { align-self:center; flex:0 0 24px; text-align:center; color:#116b61; }
+.ui-stage-text { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.5; margin:8px 0 14px; }

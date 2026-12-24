@@ -6,7 +6,7 @@ import { compilePlan, reachableEvidence } from "../presentation/plan.js";
 import { ApiError, type api as HostApi } from "../api/client.js";
 import { recordInspector } from "./record.js";
 import { archiveAskPanel, systemPanel } from "./management.js";
-import { artifactPanel, button, changesPanel, el, jsonPanel, note, selectedStage, statePanel } from "./evidence.js";
+import { artifactPanel, button, changesPanel, el, jsonPanel, note, selectedStage, stageEvidencePanel, statePanel } from "./evidence.js";
 
 export interface ToolContext {
   request: ResourceRequest;
@@ -24,7 +24,7 @@ export interface ToolCallbacks {
   writePending?(pending: boolean): void;
 }
 
-export type OriginalMode = "original" | "changes" | "state";
+export type OriginalMode = "stage" | "original" | "changes" | "state";
 
 function sameScope(a: ResourceScope, b: ResourceScope): boolean {
   return a.source === b.source && a.namespace === b.namespace && a.key === b.key
@@ -159,7 +159,7 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
   }
 
   async function openOriginal(context: ToolContext, mode: OriginalMode = "original") {
-    const heading = mode === "state" ? "Saved state" : mode === "changes" ? "Recorded changes" : "Original evidence";
+    const heading = mode === "stage" ? "Stage evidence" : mode === "state" ? "Saved state" : mode === "changes" ? "Recorded changes" : "Original evidence";
     const session = begin(heading, context);
     if (!validateContext(context) || !context.response.original_evidence_available) {
       body.append(status("Original evidence is unavailable for this presentation."));
@@ -189,6 +189,18 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
       if (!stages) {
         body.append(status("The selected stage could not be matched to current original evidence. Refresh the resource before comparing snapshots."),
           button("Original evidence", () => { void openOriginal(context); }));
+        return;
+      }
+      if (mode === "stage") {
+        const step = stages.current;
+        body.append(el("h3", String(step.title || step.stage)));
+        if (typeof step.summary === "string") body.append(note(step.summary));
+        for (const [field, label] of [["prompt","Prompt"],["output","Output"],["decision","Decision"]] as const) {
+          if (step[field] !== undefined) body.append(el("h4",label),stageEvidencePanel(step[field]));
+        }
+        const full = el("details");
+        full.append(el("summary","Complete stage record"),jsonPanel(step,"stage-record"));
+        body.append(full);
         return;
       }
       body.append(mode === "state" ? statePanel(original.detail, stages) : changesPanel(stages));

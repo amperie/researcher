@@ -3,9 +3,12 @@ import hashlib
 import json
 import os
 from .journal import CampaignJournal
+from .contracts import (CampaignInfo, ContractError, JournalInfo, ProviderError,
+                        ProviderManifest, StepInfo)
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, Iterable, Iterator
 
 
 def encode(data):
@@ -14,31 +17,21 @@ def encode(data):
 
 class Plugin:
     """Explicitly trusted local executable. No module discovery or shell."""
-    def __init__(self, manifest):
+    def __init__(self, manifest: str | os.PathLike[str]):
         path = Path(manifest).resolve(strict=True)
         self.root = path.parent
         self.spec = FileStore.load(path)
-        if not isinstance(self.spec, dict):
-            raise ValueError("Manifest must be an object")
-        cmd = self.spec.get("command")
-        methods = self.spec.get("methods")
-        if self.spec.get("api") != "researcher/1":
-            raise ValueError("Unsupported provider API")
-        if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) and x for x in cmd):
-            raise ValueError("Invalid provider command")
-        if not isinstance(methods, list) or not methods or not all(isinstance(x, str) and x for x in methods):
-            raise ValueError("Missing provider methods")
-        self.command = [sys.executable if x == "{python}" else x for x in cmd]
-        if len(set(methods)) != len(methods):
-            raise ValueError("Duplicate method")
-        self.methods = frozenset(methods)
-        self.timeout = self.spec.get("timeout", 120)
-        if type(self.timeout) is not int or self.timeout <= 0:
-            raise ValueError("Invalid timeout")
+        self.manifest = ProviderManifest.parse(path, self.spec)
+        self.command = [sys.executable if x == "{python}" else x for x in self.manifest.command]
+        self.methods = frozenset(self.manifest.methods)
+        self.timeout = self.manifest.timeout
 
-    def call(self, method, **params):
+    def supports(self, *methods: str) -> bool:
+        return set(methods).issubset(self.methods)
+
+    def call(self, method: str, **params: Any) -> Any:
         if method not in self.methods:
-            raise ValueError(f"Unknown method {method}")
+            raise ContractError(f"{self.manifest.path}: Unknown method {method!r}; declared: {sorted(self.methods)}")
         request = dict(api="researcher/1", method=method, params=params)
         from .execution.lineage import current_campaign
         env = {**os.environ, "PYTHONIOENCODING":"utf-8"}
@@ -48,45 +41,111 @@ class Plugin:
                                 capture_output=True, encoding="utf-8", timeout=self.timeout,
                                 env=env)
         if result.returncode:
-            raise RuntimeError(f"{method} exited with {result.returncode}")
-        reply = json.loads(result.stdout)
+            raise ProviderError(f"{self.manifest.path}: {method} exited with {result.returncode}")
+        try:
+            reply = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            exc.add_note(f"{self.manifest.path}: method {method!r} must write one JSON response to stdout")
+            raise
         if not isinstance(reply, dict) or reply.get("api") != request["api"] or "error" in reply or "result" not in reply:
-            raise RuntimeError(f"{method} failed: {str(reply)[:500]}")
+            raise ProviderError(f"{self.manifest.path}: {method} failed: {str(reply)[:500]}")
         encode(reply)
         return reply["result"]
 
 
-def run(campaign, db, *, limit=None):
-    """Execute or resume a trusted campaign. Each step returns a JSON state patch."""
+def validate_provider(manifest: str | os.PathLike[str], *, required_methods: Iterable[str] | str=()) -> ProviderManifest:
+    """Read-only manifest preflight; never starts an executable."""
+    provider = Plugin(manifest)
+    methods = (required_methods,) if isinstance(required_methods, str) else required_methods
+    missing = sorted(set(methods) - provider.methods)
+    if missing:
+        raise ContractError(f"{provider.manifest.path}: missing required methods: {missing}")
+    return ProviderManifest.parse(provider.manifest.path, provider.spec, strict=True)
+
+
+def _load_campaign(campaign, *, strict=False):
     path = Path(campaign).resolve(strict=True)
     spec = FileStore.load(path)
     if not isinstance(spec, dict) or not isinstance(spec.get("initial", {}), dict):
-        raise ValueError("Invalid campaign state")
-    if limit is not None and (type(limit) is not int or limit < 0):
-        raise ValueError("Invalid step limit")
+        raise ContractError(f"{path}: Invalid campaign state; initial must be an object")
     manifests = spec.get("providers")
     if not isinstance(manifests, dict) or not manifests or not all(isinstance(v, str) and v for v in manifests.values()):
-        raise ValueError("Invalid providers")
+        raise ContractError(f"{path}: Invalid providers; expected name-to-manifest-path object")
+    if strict and any(not k.strip() for k in manifests):
+        raise ContractError(f"{path}: providers: expected nonempty provider names")
     providers = {k: Plugin(path.parent / v) for k, v in manifests.items()}
+    if strict:
+        for provider in providers.values():
+            ProviderManifest.parse(provider.manifest.path, provider.spec, strict=True)
     steps = spec.get("steps")
     if spec.get("api") != "researcher/1" or not isinstance(steps, list) or not steps:
-        raise ValueError("Invalid campaign")
-    hosts=FileStore.load(path.parent/spec['hosts']) if 'hosts' in spec else {}
-    for step in steps:
+        raise ContractError(f"{path}: Invalid campaign; expected researcher/1 and nonempty steps array")
+    if 'hosts' in spec and not isinstance(spec['hosts'], str):
+        raise ContractError(f"{path}: hosts must be a path to a host configuration")
+    hosts = FileStore.load(path.parent/spec['hosts']) if 'hosts' in spec else {}
+    if strict:
+        if not isinstance(hosts, dict) or "controller" in hosts:
+            raise ContractError(f"{path}: hosts configuration must be an object with nonreserved names")
+        for name, host in hosts.items():
+            if not isinstance(host, dict) or not isinstance(host.get("cwd"), str) or not host["cwd"]:
+                raise ContractError(f"{path}: hosts.{name}.cwd: expected nonempty working directory")
+            if "ssh" in host and any(not isinstance(host.get(k), str) or not host[k] for k in ("ssh", "identity", "python")):
+                raise ContractError(f"{path}: hosts.{name}: SSH requires ssh, identity, python strings")
+    for i, step in enumerate(steps):
+        at = f"{path}: steps[{i}]"
         if (not isinstance(step, dict) or not isinstance(step.get("provider"), str)
                 or step["provider"] not in providers or not isinstance(step.get("method"), str)
                 or ("reduce" in step and not isinstance(step["reduce"], str))):
-            raise ValueError("Invalid campaign step")
+            raise ContractError(f"{at}: Invalid campaign step; declare a known provider and string method")
         if 'reduce' in step and (not hosts or step['reduce'] not in providers[step['provider']].methods):
-            raise ValueError('Missing hosts or reducer')
+            raise ContractError(f"{at}: Missing hosts or reducer {step['reduce']!r}")
         if step["method"] not in providers[step["provider"]].methods:
-            raise ValueError("Unavailable campaign method")
+            raise ContractError(f"{at}: Unavailable campaign method {step['method']!r} on {step['provider']!r}")
+        if strict and not isinstance(step.get("config", {}), dict):
+            raise ContractError(f"{at}.config: expected object for a new provider")
     key = hashlib.sha256(encode([spec, *([hosts] if hosts else []), {k: [str(p.root), p.spec] for k,p in providers.items()}]).encode()).hexdigest()
+    info = CampaignInfo(path, key, tuple((k,p.manifest) for k,p in providers.items()),
+                        tuple(StepInfo(step["provider"], step["method"], step.get("reduce")) for step in steps), bool(hosts))
+    return spec, providers, steps, hosts, info
+
+
+def inspect_campaign(campaign: str | os.PathLike[str], *, strict: bool=False) -> CampaignInfo:
+    """Validate campaign references and discover methods without running providers or creating a journal."""
+    return _load_campaign(campaign, strict=strict)[-1]
+
+
+def _journal_path(db):
     from .storage import runtime_path
     target = runtime_path(db)
     if target.resolve() != Path(db).resolve() and Path(db).is_file():
         raise RuntimeError("Existing journal pending migration. Finish migration before resuming.")
-    db = target
+    return target
+
+
+def inspect_journal(db: str | os.PathLike[str]) -> JournalInfo:
+    """Read completed progress and pending reservation from one database snapshot."""
+    path = _journal_path(db)
+    if not path.is_file():
+        raise FileNotFoundError(f"Journal not found: {path}. Run a campaign first.")
+    completed, state, pending = CampaignJournal(path).snapshot()
+    return JournalInfo(path, completed, state, pending)
+
+
+def journal_steps(db: str | os.PathLike[str]) -> Iterator[tuple[int, dict[str, Any]]]:
+    """Yield committed step numbers and decoded state snapshots (including _view)."""
+    path = _journal_path(db)
+    if not path.is_file():
+        raise FileNotFoundError(f"Journal not found: {path}. Run a campaign first.")
+    yield from CampaignJournal(path).steps()
+
+
+def run(campaign: str | os.PathLike[str], db: str | os.PathLike[str], *, limit: int | None=None) -> dict[str, Any]:
+    """Execute or resume a trusted campaign. Each step returns a JSON state patch."""
+    if limit is not None and (type(limit) is not int or limit < 0):
+        raise ValueError("Invalid step limit")
+    spec, providers, steps, hosts, info = _load_campaign(campaign)
+    key = info.key
+    db = _journal_path(db)
     with CampaignJournal(db).writer() as journal:
         extra = {"run_id": journal.run_id()} if hosts else {}
         while True:

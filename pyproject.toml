@@ -12,7 +12,11 @@ build-backend = "setuptools.build_meta"
 researcher = "researcher.__main__:main"
 
 [tool.setuptools]
-packages = ["researcher", "researcher.execution"]
+packages = ["researcher", "researcher.execution", "researcher.schemas"]
+
+[tool.setuptools.package-data]
+researcher = ["py.typed"]
+"researcher.schemas" = ["*.json"]
 
 [project.optional-dependencies]
 queue = ["pydantic>=2.10"]

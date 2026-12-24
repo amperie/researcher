@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "New graph experiment result (opt-in strict)",
+  "type": "object",
+  "required": ["experiment_id", "proposal_name", "metrics"],
+  "properties": {
+    "experiment_id": {"type": "string", "minLength": 1},
+    "proposal_name": {"type": "string", "minLength": 1},
+    "metrics": {"type": "object", "additionalProperties": {"type": "number"}},
+    "artifacts": {"type": "object"},
+    "artifact_records": {"type": "array"},
+    "missing_evidence": {"type": "array"},
+    "provenance": {"type": "object"},
+    "execution_config": {"type": "object"}
+  },
+  "additionalProperties": true
+}

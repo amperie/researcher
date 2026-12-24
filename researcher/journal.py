@@ -62,6 +62,19 @@ class CampaignJournal:
             else:
                 writer.close(release=not writer.uncertain)
 
+    def snapshot(self):
+        """Read evidence and reservation in a single consistent read-only transaction."""
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            row = db.execute("SELECT step,state FROM evidence ORDER BY step DESC LIMIT 1").fetchone()
+            table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reservation'").fetchone()
+            reservation = db.execute("SELECT step,campaign,expires,token FROM reservation WHERE id=1").fetchone() if table else None
+            pending = None
+            if reservation:
+                step, campaign, expires, token = reservation
+                pending = dict(step=step, campaign=campaign, expires=expires, expired=expires <= time.time(), reservation_id=token)
+            return (row[0], json.loads(row[1]), pending) if row else (0, None, pending)
+
     def pending(self):
         """Inspect a reservation without creating or changing a journal."""
         try:

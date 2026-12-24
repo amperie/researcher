@@ -64,7 +64,8 @@ summary:hover { color: var(--accent); }
 .ui-topbar a { color: #e8f5f2; text-decoration: none; font-size: .9rem; font-weight: 600; }
 .ui-topbar a:hover { text-decoration: underline; }
 .ui-topbar :focus-visible { outline-color: #8cd4cb; }
-#ui-brand { color: #fff; font-weight: 750; letter-spacing: -.035em; font-size: 1.18rem; margin-right: auto; }
+.ui-object-icon { width:1em; height:1em; margin-inline-end:.35em; vertical-align:-.12em; }
+#ui-brand { display:inline-flex; align-items:center; gap:.5em; color: #fff; font-weight: 750; letter-spacing: -.035em; font-size: 1.18rem; margin-right: auto; }
 #ui-freshness { font-size: .82rem; color: #d2e5ed; flex-shrink: 1; }
 .ui-topbar button { color: #fff; border-color: #91a8b8; background: transparent; min-height: 36px; font-size: .87rem; padding: 7px 11px; }
 .ui-topbar button:hover:not(:disabled) { color: var(--topbar); background: #e8f5f2; }

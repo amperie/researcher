@@ -41,25 +41,9 @@ function showOrigin(r){
  const source=r.coverage==='journal'?'Campaign journal':({Campaign:'Research trace',Research:'Research trace',Archive:'Archive',Plan:'Planning archive',Study:'Study',Execution:'Execution queue',Trial:'Research trace'}[r.kind]||r.record?.source||r.kind)
  $('origin').innerHTML=coverageBadge(r)+'<span>Source · '+esc(source)+'</span>'
 }
-const glyphs={
- Campaign:'M5 4v12m0-6h5l5-6m-5 6 5 6',
- Execution:'M3 10a7 7 0 0 1 12-5l2 2m0-5v5h-5M17 10a7 7 0 0 1-12 5l-2-2m0 5v-5h5',
- Trial:'M7 2h6M8 2v6L3 17q0 1 1 1h12q1 0 1-1L12 8V2M6 12h8',
- Study:'M10 2l4 3-5 7-4-3zM12 8q8 4 1 10M3 18h14M3 14h6',
- Plan:'M10 3L6 9l-3 7m3-7 2 7m2-13 4 6-2 7m2-7 3 7',
- Archive:'M10 10c3-3 6 3 1 4C4 16 3 5 10 5c10 0 10 14 0 13C-1 17 0 2 10 2',
- Record:'M3 9l5-6 9 2-2 8-8 4'
-}
-const dots={
- Campaign:[[5,4],[5,16],[15,4],[15,16]],
- Plan:[[10,3],[6,9],[14,9],[3,16],[8,16],[12,16],[17,16]],
- Record:[[3,9],[8,3],[17,5],[15,13],[7,17]]
-}
 function objectIcon(kind){
- if(kind==='Campaign')return '<svg class="objectIcon" aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="'+glyphs.Campaign+'"/>'+dots.Campaign.map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="2"/>').join('')+'</svg>'
- if(!Object.hasOwn(glyphs,kind))kind='Record'
- const points=(dots[kind]||[]).map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="1.8"/>').join('')
- return '<svg class="objectIcon" aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="currentColor"><path d="'+glyphs[kind]+'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'+points+'</svg>'
+ if(!['Campaign','Execution','Trial','Study','Plan','Archive','Record'].includes(kind))kind='Record'
+ return '<svg class="objectIcon" aria-hidden="true" width="16" height="16" viewBox="0 0 20 20"><use href="/static/run-icons.svg#'+kind+'"/></svg>'
 }
 const runIcon=r=>objectIcon(tree.groups.has(r.id)||r.kind==='Research'?'Campaign':r.kind)
 const navKey='researcher.navigation.v1'

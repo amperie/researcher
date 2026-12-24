@@ -227,6 +227,18 @@ function branch(key: string, label: string, children: Node[], open: boolean): HT
   return d;
 }
 
+function runIcon(entry: LibraryEntry): SVGSVGElement {
+  const kind=library.groups.has(entry.id)||entry.row.kind==="Research"?"Campaign":entry.row.kind;
+  const name=["Campaign","Execution","Trial","Study","Plan","Archive"].includes(kind)?kind:"Record";
+  const ns="http://www.w3.org/2000/svg";
+  const svg=document.createElementNS(ns,"svg"), use=document.createElementNS(ns,"use");
+  svg.setAttribute("class","ui-object-icon");
+  svg.setAttribute("aria-hidden","true");
+  use.setAttribute("href","/static/run-icons.svg#"+name);
+  svg.append(use);
+  return svg;
+}
+
 function rowLink(entry: LibraryEntry, selectedId?: string): HTMLAnchorElement {
   const a=node("a","ui-row");a.href=resourceHref(requestFor(entry));a.dataset.rowId=entry.id;
   if(selectedId===entry.id)a.setAttribute("aria-current","page");
@@ -235,6 +247,7 @@ function rowLink(entry: LibraryEntry, selectedId?: string): HTMLAnchorElement {
   const kind=node("span",undefined,string(entry.row.kind) || sourceLabel(entry));
   const status=node("span","ui-status",statusLabel(entry.row.status));
   status.dataset.tone=isLive(entry.row.status)?"live":isAttention(entry.row.status)?"attention":"recorded";
+  kind.prepend(runIcon(entry));
   metadata.append(kind,status);
   const profile=entryProfile(entry);
   if(profile)metadata.append(node("span",undefined,profile));
@@ -652,6 +665,7 @@ function renderManagement(data:ResourceResponse){
 }
 function renderCurrent(data:ResourceResponse,req:ResourceRequest,stale?:string){
   heading.textContent=data.presentation.title;
+  const entry=findSelected();if(entry)heading.prepend(runIcon(entry));
   renderMetadata(data,req);
   renderNotices(data,stale);
   el("ui-tabs").hidden=false;selectedView(req.view);

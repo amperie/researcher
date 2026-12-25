@@ -1,6 +1,7 @@
 """Research pipeline CLI."""
 from __future__ import annotations
 
+from researcher.titles import short_title
 from researcher.storage import FileStore
 import argparse
 import json
@@ -441,7 +442,7 @@ def main() -> None:
 
     campaign_state = {
         "campaign_id": str(args.campaign_id or seed.get("campaign_id") or ""),
-        "campaign_title": str(args.campaign_title or seed.get("campaign_title") or ""),
+        "campaign_title": short_title(args.campaign_title or seed.get("campaign_title") or direction),
         "campaign_variant_id": str(args.campaign_variant_id or seed.get("campaign_variant_id") or ""),
         "campaign_variant_title": str(args.campaign_variant_title or seed.get("campaign_variant_title") or ""),
         "campaign_variant_index": int(args.campaign_variant_index or seed.get("campaign_variant_index") or 0),

@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from researcher.titles import short_title
 from core.graph.history import safe
 from researcher.contracts import negotiate_presentation
 from web import progress, service
@@ -695,9 +696,12 @@ def _workspace_scope(item: dict) -> ResourceScope:
 
 
 def _listed(item: dict, scope: ResourceScope) -> dict:
+    title = short_title(item.get("campaign_variant_title") or item.get("title") or item.get("proposal_name"), item.get("profile_name") or "Research run")
+    if re.fullmatch(r"Attempt \d+", title) and item.get("profile"):
+        title += " · " + short_title(item["profile"])
     value = {
         **scope.public(),
-        "title": item.get("title") or item.get("proposal_name") or "",
+        "title": title,
         "status": item.get("status") or "recorded",
         "kind": item.get("kind") or ("Archive" if scope.source == "archive" else "Record"),
         "last": item.get("last") or item.get("created_at") or "",

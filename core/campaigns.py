@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from researcher.titles import short_title
 from researcher.storage import FileStore
 from copy import deepcopy
 from pathlib import Path
@@ -96,7 +97,7 @@ def run_campaign(config_path: str | Path, *, dry_run: bool = False) -> dict[str,
         raise ValueError("Unable to resolve a base proposal template for the campaign")
 
     campaign_id = str(cfg.get("campaign_id") or f"campaign:{uuid4()}").strip()
-    campaign_title = str(cfg.get("campaign_title") or campaign_id).strip()
+    campaign_title = short_title(cfg.get("campaign_title") or base_direction)
     root_run_family_id = str(cfg.get("root_run_family_id") or campaign_id).strip()
     root_research_direction = str(cfg.get("root_research_direction") or base_direction).strip()
     variants = materialize_variants(base_proposal, cfg)

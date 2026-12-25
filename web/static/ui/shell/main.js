@@ -818,8 +818,8 @@ function renderManagement(data) {
     el("ui-ask").hidden = data.scope.source !== "archive" || !data.original_evidence_available;
 }
 function renderCurrent(data, req, stale) {
-    heading.textContent = data.presentation.title;
     const entry = findSelected();
+    heading.textContent = entry ? titleText(entry) : data.presentation.title;
     if (entry)
         heading.prepend(runIcon(entry));
     renderMetadata(data, req);

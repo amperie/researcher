@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
+from researcher.titles import short_title
 from core.memory.fingerprints import fingerprint_json
 from core.memory.models import MemoryRecord
 from core.result_identity import result_scope
@@ -41,7 +42,7 @@ def build_pipeline_run_memory_records(profile: dict[str, Any], state: dict[str, 
         "object_key": run_key,
         "object_role": "run",
         "schema_version": "1",
-        "title": direction or family_id or "pipeline_run",
+        "title": short_title(state.get("campaign_variant_title") or direction, domain),
         "summary": (
             f"Direction: {direction}\n"
             f"Ideas: {counts['n_ideas']}\n"

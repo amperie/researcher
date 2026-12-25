@@ -668,8 +668,9 @@ function renderManagement(data:ResourceResponse){
   el("ui-ask").hidden=data.scope.source!=="archive"||!data.original_evidence_available;
 }
 function renderCurrent(data:ResourceResponse,req:ResourceRequest,stale?:string){
-  heading.textContent=data.presentation.title;
-  const entry=findSelected();if(entry)heading.prepend(runIcon(entry));
+  const entry=findSelected();
+  heading.textContent=entry?titleText(entry):data.presentation.title;
+  if(entry)heading.prepend(runIcon(entry));
   renderMetadata(data,req);
   renderNotices(data,stale);
   el("ui-tabs").hidden=false;selectedView(req.view);

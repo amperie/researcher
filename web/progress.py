@@ -1,6 +1,7 @@
 """Read-only workspace projections. UI identifiers never become arbitrary file paths."""
 from datetime import datetime,timezone
 from pathlib import Path
+from researcher.titles import short_title
 from researcher.journal import CampaignJournal
 import re
 import base64
@@ -213,7 +214,8 @@ def history_row(key,title,profile,status,last,items):
         campaign_ids = sorted(ids, key=str)  # Historical scalar IDs can mix types.
     loops=timeline(key,items)['loops']
     coverage=workflow_coverage(s for part in loops for s in part['steps'])
-    return row(key,title,profile,status,last,'Campaign' if coverage=='full' else 'Research',
+    title = next((e['state']['campaign_title'] for *_, e in items if e['state'].get('campaign_title')), title)
+    return row(key,short_title(title, profile),profile,status,last,'Campaign' if coverage=='full' else 'Research',
                coverage=coverage,campaign_ids=campaign_ids,count=len(loops),
                trials=campaign_trials(key,loops,profile))
 

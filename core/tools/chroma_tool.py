@@ -1,6 +1,7 @@
 """ChromaDB wrapper for experiment storage and semantic retrieval."""
 from __future__ import annotations
 
+import os
 import chromadb
 from chromadb.config import Settings
 
@@ -10,7 +11,13 @@ from core.utils.logger import get_logger
 log = get_logger(__name__)
 
 
+def chroma_disabled() -> bool:
+    return os.getenv("RESEARCHER_DISABLE_CHROMA") == "1"
+
+
 def _build_client() -> chromadb.HttpClient:
+    if chroma_disabled():
+        raise RuntimeError("Chroma is disabled for this process")
     cfg = get_config()
     settings_kwargs: dict = {}
     if cfg.chroma_auth_token:
@@ -51,6 +58,8 @@ class ChromaStore:
         log.debug("ChromaStore.upsert | %r", record_id)
 
     def query_similar(self, text: str, n_results: int) -> list[dict]:
+        if chroma_disabled():
+            return []
         col = self._get_collection()
         raw = col.query(query_texts=[text], n_results=n_results)
         return [

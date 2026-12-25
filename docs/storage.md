@@ -76,6 +76,8 @@ the v1 behavior and do not provide these stronger managed guarantees.
 
 ### Durable memory projections (default Mongo store)
 
+Set `RESEARCHER_DISABLE_CHROMA=1` for a campaign process to keep Mongo memory writes active while Chroma is offline. New vector deliveries are recorded as deferred. Unset the variable and explicitly reconcile the deferred vector projections when the original service is available again.
+
 The canonical record is committed first, with a private version-1 projection intent and revision in the same Mongo document. Both fields are hidden from public document reads. The canonical record's original record ID is retained, old documents are read as legacy records, and no startup migration or replay runs automatically. The stable BSON source hash, plan hash, generation, attempts, error/status per target, and actual derived graph payload (including the materialized KG override) are persisted. Vector metadata includes the source hash and generation. Custom projection overrides are retained exactly for replay; graph canonicalization is materialized and committed before graph write. A graph build that failed before materialization may need to rerun its canonicalization on explicit repair.
 
 Statuses: pending, running, completed, failed, deferred (adapter unavailable/disabled). Graph's default noop is deferred, so enabling a real graph adapter can bind and deliver it later. Identical completed deliveries are no-ops; unfinished identical deliveries report a conflict/pending error rather than replay silently. Independent targets and batch records are attempted separately; a failure still raises after the other targets/records had a chance to persist. Canonical evidence remains readable after projection errors.

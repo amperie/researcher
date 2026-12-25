@@ -106,11 +106,11 @@ class ProjectionCoordinator:
             # Select actionable work before applying the limit; a large prefix
             # of completed records must not starve failed/pending intents.
             field = "_researcher_projection"
-            statuses = ["pending", "running", "failed"] + (["deferred"] if self.graph_store is not None else [])
+            statuses = ["pending", "running", "failed"]
             actionable = [
                 {f"{field}.owner": {"$ne": None}},
-                {f"{field}.targets.vector.status": {"$in": statuses}},
-                {f"{field}.targets.graph.status": {"$in": statuses}},
+                {f"{field}.targets.vector.status": {"$in": statuses + (["deferred"] if self.vector_store is not None else [])}},
+                {f"{field}.targets.graph.status": {"$in": statuses + (["deferred"] if self.graph_store is not None else [])}},
                 {f"{field}.version": {"$exists": True, "$ne": 1}},
             ]
             if include_legacy:
@@ -138,8 +138,8 @@ class ProjectionCoordinator:
                     if (
                         (intent["targets"][name]["status"] == "running" and recover_interrupted)
                         or intent["targets"][name]["status"] in {"pending", "failed"}
-                        or (intent["targets"][name]["status"] == "deferred" and name == "graph"
-                            and self.graph_store is not None)
+                        or (intent["targets"][name]["status"] == "deferred"
+                            and getattr(self, name + "_store") is not None)
                         or (intent["targets"][name]["status"] == "completed" and rebuild_completed)
                     )
                 )
@@ -239,7 +239,7 @@ class ProjectionCoordinator:
             target = intent["targets"][name]
             if target["status"] != "pending":
                 continue
-            if name == "graph" and self.graph_store is None:
+            if getattr(self, name + "_store") is None:
                 target["status"] = "deferred"
                 target["updated_at"] = now()
                 save()

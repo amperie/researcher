@@ -310,6 +310,22 @@ def test_projection_search_bounded_filtering_and_fallback(runtime):
     assert fallback["projection_status"] == "unverified"
 
 
+def test_disabled_chroma_defers_only_vector_and_can_be_repaired(runtime, monkeypatch):
+    from core.memory.backends import ChromaMemoryVectorStore
+
+    monkeypatch.setenv("RESEARCHER_DISABLE_CHROMA", "1")
+    svc = MemoryService(document_store=runtime.svc.document_store,
+                        vector_store=ChromaMemoryVectorStore(store=Mock()),
+                        graph_store=runtime.graph, profile={"name": "alpha"})
+    svc.persist_record(record(), projection=PLAN)
+    targets = svc.projection_status("r")["targets"]
+    assert targets["vector"]["status"] == "deferred"
+    assert targets["graph"]["status"] == "completed"
+    assert svc.reconcile_projections(dry_run=False) == []
+    assert runtime.fresh().reconcile_projections(dry_run=False)[0]["action"] == "reconciled"
+    assert runtime.vector.calls == [("upsert", "r")]
+
+
 def test_no_graph_adapter_deferred_target_then_repaired(runtime):
     svc = runtime.fresh(graph_store=None)
     svc.persist_record(record(), projection=PLAN)

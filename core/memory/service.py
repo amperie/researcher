@@ -59,7 +59,10 @@ class MemoryService:
             if getattr(type(document_store), "projection_journal", None) is not None
             else None
         )
-        self._projections = (ProjectionCoordinator(self._journal, vector_store, graph_store, self.profile)
+        from core.memory.backends import ChromaMemoryVectorStore
+        from core.tools.chroma_tool import chroma_disabled
+        vector_target = None if isinstance(vector_store, ChromaMemoryVectorStore) and chroma_disabled() else vector_store
+        self._projections = (ProjectionCoordinator(self._journal, vector_target, graph_store, self.profile)
                              if self._journal is not None else None)
 
     @classmethod

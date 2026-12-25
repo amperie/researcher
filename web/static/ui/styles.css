@@ -385,3 +385,8 @@ progress { width:100%; height:12px; accent-color:var(--accent); }
 .ui-stage-rail .ui-stage-card:disabled { border-style:dashed; color:#536579; }
 .ui-stage-arrow { align-self:center; flex:0 0 24px; text-align:center; color:#116b61; }
 .ui-stage-text { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.5; margin:8px 0 14px; }
+.ui-evidence-prose { max-width: 75ch; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-readable-fields { margin: .5rem 0 1rem; }
+.ui-readable-fields dt { font-weight: 650; margin-top: .65rem; }
+.ui-readable-fields dd { margin: .15rem 0 .5rem; }
+.ui-tool-controls button[aria-pressed=true] { background: #183b53; color: white; }

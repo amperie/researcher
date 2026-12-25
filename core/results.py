@@ -17,6 +17,19 @@ from researcher.storage import FileStore
 from configs.config import get_config
 
 
+class HistoryUnavailable(RuntimeError):
+    """A historical storage query could not finish."""
+
+
+@contextmanager
+def history_client():
+    try:
+        with pymongo.MongoClient(get_config().mongo_url, serverSelectionTimeoutMS=2500) as client:
+            yield client
+    except pymongo.errors.PyMongoError as exc:
+        raise HistoryUnavailable("Historical Mongo query failed") from exc
+
+
 def _source_hash(doc, profile):
     excluded = {"inserted_at", "mlflow_run_id", "checkpoint_run_id",
                 "tracking_projection", "tracking_target", "record_id", "_id", "source_hash",

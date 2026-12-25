@@ -123,15 +123,15 @@ def list_run_summaries(*, profile_name: str | None = None, limit: int = 100) -> 
 
 def saved_record_listing(profile, count):
     from navigator.archive import identity
-    from pymongo.errors import PyMongoError
-    from web import historical
+    from core import historical
+    from core.results import HistoryUnavailable
     rows = list_run_summaries(profile_name=profile, limit=count)
     known = {(row["profile_name"], row["record_id"]) for row in rows}
     alerts = []
     try:
         rows.extend(row for row in historical.rows(profile, count)
                     if (row["profile_name"], row["stored_id"]) not in known)
-    except PyMongoError:
+    except HistoryUnavailable:
         alerts.append("Historical database discovery was incomplete. Check the database connection and read permissions.")
     rows.sort(key=lambda row: row.get("created_at") or "", reverse=True)
     rows = rows[:count]
@@ -324,7 +324,7 @@ def create_proposal_seed(profile_name: str, record_id: str, payload: dict[str, A
 def get_run_bundle(profile_name: str, record_id: str) -> dict[str, Any]:
     import re
     if re.fullmatch(r"mongo-[a-f0-9]{24}-[os][A-Za-z0-9_-]*", record_id):
-        from web import historical
+        from core import historical
         from core.graph.history import safe
         doc, memory, related = historical.get(profile_name, record_id, include_evidence=True)
         related = safe(related)

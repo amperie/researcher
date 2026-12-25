@@ -3,10 +3,9 @@ import base64
 import os
 from hashlib import sha256
 
-import pymongo
 from bson import ObjectId
 
-from configs.config import get_config
+from core.results import history_client
 
 
 def _collections(client):
@@ -46,7 +45,7 @@ def rows(profile, limit):
     fields = dict(profile=1, domain=1, inserted_at=1, created_at=1, title=1,
                   proposal_name=1, experiment_id=1, record_id=1, root_run_family_id=1)
     fields["metadata.root_run_family_id"] = 1
-    with pymongo.MongoClient(get_config().mongo_url, serverSelectionTimeoutMS=2500) as client:
+    with history_client() as client:
         for namespace, collection, owner, date in _collections(client):
             for doc in collection.find(_query(owner, profile), fields).sort([(date, -1), ("_id", -1)]).limit(limit):
                 key = _key(namespace, doc["_id"])
@@ -71,7 +70,7 @@ def get(profile, key, *, include_evidence=False):
         raise KeyError(key) from None
     if _key(namespace, identifier) != key:
         raise KeyError(key)
-    with pymongo.MongoClient(get_config().mongo_url, serverSelectionTimeoutMS=2500) as client:
+    with history_client() as client:
         for scope, collection, owner, _ in _collections(client):
             if scope == namespace:
                 doc = collection.find_one({**_query(owner, profile), "_id": identifier}, {"_id": 0})

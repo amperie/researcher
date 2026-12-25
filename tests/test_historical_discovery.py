@@ -5,7 +5,8 @@ import pytest
 from bson import ObjectId
 from fastapi.testclient import TestClient
 
-from web import historical, service
+from core import historical
+from web import service
 from web.app import app
 
 
@@ -16,7 +17,7 @@ def test_read_without_profiles(monkeypatch):
     db.old_experiments.insert_one(dict(profile="old", snapshot="s", condition="c"))
     db.old_memory.insert_one(dict(_id=ObjectId(), domain="old", record_id="memo", object_type="experiment_result"))
     monkeypatch.setenv("RESEARCHER_HISTORY_DATABASES", "researcher")
-    with patch.object(historical.pymongo, "MongoClient", return_value=client):
+    with patch("core.results.pymongo.MongoClient", return_value=client):
         rows = list(historical.rows(None, 10))
         assert {row["stored_id"] for row in rows} == {"trial", "memo"}
         monkeypatch.setattr(service, "list_profiles", lambda: [])
@@ -47,7 +48,7 @@ def test_historical_family_evidence_is_scoped(monkeypatch):
         coll.insert_one({"domain": domain, "object_type": "idea", "record_id": name,
                          "metadata": {"root_run_family_id": family}})
     monkeypatch.setenv("RESEARCHER_HISTORY_DATABASES", "researcher")
-    with patch.object(historical.pymongo, "MongoClient", return_value=client):
+    with patch("core.results.pymongo.MongoClient", return_value=client):
         key = next(historical.rows("old", 10))["record_id"]
         def evidence():
             return service.get_run_bundle("old", key)["backend"]["mongo"]["related_records"]

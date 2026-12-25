@@ -13,7 +13,9 @@ from core.utils.stdio import command_parts, worker_env
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
+
+from core.plugins.managed_process import child_options, child_environment, stop_child, owns_group, has_exited, reap_completed
 
 from core.utils import terminal_progress
 
@@ -43,6 +45,14 @@ def build_pythonpath(
     return os.pathsep.join(values)
 
 
+class TaskCancelled(RuntimeError):
+    """The owning bridge confirmed task-process termination after cancellation."""
+
+
+class TaskTimeout(RuntimeError):
+    """The owning bridge terminated a task after its deadline."""
+
+
 def call_external_task(
     task_path: str,
     payload: dict[str, Any],
@@ -55,8 +65,11 @@ def call_external_task(
     pythonpath_entries: list[str | os.PathLike[str]] | None = None,
     env_overrides: dict[str, str] | None = None,
     log=None,
+    cancel_requested: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     env = os.environ.copy()
+    # A different interpreter must locate its own standard library.
+    env.pop("PYTHONHOME", None)
     pythonpath = build_pythonpath(
         list(pythonpath_entries or []),
         existing_pythonpath=env.get("PYTHONPATH", ""),
@@ -71,6 +84,10 @@ def call_external_task(
         env[str(key)] = str(value)
 
     cmd = command_parts(python) + ["-u", "-m", "core.plugins.task_runner", task_path]
+    if not 0 < float(timeout) < float("inf"):
+        raise ValueError("Task timeout must be finite and positive")
+    deadline = time.monotonic() + timeout
+    payload_json = json.dumps(payload, default=str)
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
@@ -79,8 +96,9 @@ def call_external_task(
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=worker_env(env),
+        env=child_environment(worker_env(env)),
         cwd=cwd,
+        **child_options(),
     )
 
     stdout_chunks: list[str] = []
@@ -113,29 +131,60 @@ def call_external_task(
     t_out.start()
     t_err.start()
 
-    if proc.stdin:
-        try:
-            proc.stdin.write(json.dumps(payload, default=str))
-            proc.stdin.close()
-        except BrokenPipeError:
-            pass
+    def _write_payload() -> None:
+        if proc.stdin:
+            try:
+                proc.stdin.write(payload_json)
+            except (BrokenPipeError, OSError):
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
 
-    start = time.monotonic()
+    # A provider that does not read its input cannot block the caller past
+    # the timeout. The owner still kills/reaps it and releases the pipe.
+    writer = threading.Thread(target=_write_payload, daemon=True)
+    writer.start()
+    reaped = False
+    stopping = False
     try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        proc.kill()
-        proc.wait()
+        if owns_group(proc):
+            while not has_exited(proc):
+                if time.monotonic() >= deadline:
+                    stopping = True
+                    stop_child(proc)
+                    raise TaskTimeout(f"Task {task_path!r} timed out after {timeout} seconds")
+                if cancel_requested is not None and cancel_requested():
+                    stopping = True
+                    stop_child(proc)
+                    raise TaskCancelled(f"Task {task_path!r} cancelled")
+                time.sleep(0.05 if cancel_requested is not None else 0.02)
+            reap_completed(proc)
+            reaped = True
+        else:
+            while True:
+                remaining = max(0, deadline - time.monotonic())
+                try:
+                    proc.wait(timeout=min(remaining, 0.1) if cancel_requested is not None else remaining)
+                    reaped = True
+                    break
+                except subprocess.TimeoutExpired as exc:
+                    if cancel_requested is None or time.monotonic() >= deadline:
+                        stopping = True
+                        stop_child(proc)
+                        raise TaskTimeout(f"Task {task_path!r} timed out after {timeout} seconds") from exc
+                    if cancel_requested():
+                        stopping = True
+                        stop_child(proc)
+                        raise TaskCancelled(f"Task {task_path!r} cancelled")
+    finally:
+        if not reaped and not stopping:
+            stop_child(proc)
+        writer.join(timeout=2)
         t_out.join(timeout=2)
         t_err.join(timeout=2)
-        raise RuntimeError(
-            f"Task {task_path!r} timed out after {timeout} seconds"
-        ) from exc
-
-    elapsed = time.monotonic() - start
-    remaining = max(0.0, timeout - elapsed)
-    t_out.join(timeout=remaining or 2)
-    t_err.join(timeout=2)
 
     stdout_data = "".join(stdout_chunks)
     stderr_data = "".join(stderr_chunks)

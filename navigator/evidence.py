@@ -4,9 +4,17 @@ from pathlib import Path
 from researcher.storage import FileStore, runtime_path
 
 def lookup(index, profile, data):
-    for key in ("experiment_id","proposal_name","research_direction"):
-        matches=index.get((profile,key,data.get(key)),{})
-        if len(matches)==1: return next(iter(matches.values()))
+    # Explicit lineage is authoritative. For historical evidence, a
+    # contradictory/ambiguous stronger identity cannot be rescued by a title.
+    if data.get("checkpoint_run_id"):
+        matches = index.get((profile, "checkpoint_run_id", data["checkpoint_run_id"]), {})
+        return next(iter(matches.values())) if len(matches) == 1 else None
+    for key in ("experiment_id", "proposal_name", "research_direction"):
+        if not data.get(key):
+            continue
+        matches = index.get((profile, key, data[key]), {})
+        if matches:
+            return next(iter(matches.values())) if len(matches) == 1 else None
     return None
 
 def evidence_path(root, path):

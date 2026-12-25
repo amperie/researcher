@@ -260,7 +260,7 @@
         <div class="panel stack">
           <div>
             <h3>Orphan Cleanup</h3>
-            <p class="muted">Dry-run and remove Chroma, Neo4j, and artifact storage entries that are not rooted in Mongo memory records.</p>
+            <p class="muted">Scan Chroma, Neo4j, and artifact storage for entries without verified canonical references. Pending artifacts are protected. Stop writers before deleting.</p>
           </div>
           <button id="scanOrphans">Scan Orphans</button>
           <button id="deleteOrphans" class="danger" disabled>Delete Orphans</button>

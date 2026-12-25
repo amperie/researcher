@@ -1,0 +1,7 @@
+{
+  "api": "researcher/1",
+  "command": ["{python}", "worker.py"],
+  "methods": ["explorer.runs", "explorer.detail", "explorer.artifact", "explorer.presentation"],
+  "presentation_versions": ["researcher.presentation/1"],
+  "timeout": 10
+}

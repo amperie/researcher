@@ -154,6 +154,7 @@ def validate_node(state: ResearchState, profile: dict) -> dict:
                     test_source=test_code,
                     script_name=Path(script_path).name,
                     test_name=test_file.name,
+                    job_lineage=f"{state.get('checkpoint_origin_run_id') or state.get('checkpoint_run_id') or 'legacy'}:{attempts}",
                 )
             passed = _pytest_output_passed(test_output)
             failure_summary = _summarize_test_failure(test_output)
@@ -312,18 +313,31 @@ def _run_tests(
     test_source: str | None = None,
     script_name: str | None = None,
     test_name: str | None = None,
+    job_lineage: str | None = None,
 ) -> str:
     """Run tests and return combined stdout+stderr output."""
-    cmd = command_parts(test_runner) + [test_file, "-v", "--tb=short"]
+    runner = command_parts(test_runner)
+    if runtime_spec and runner[:3] == ["python", "-m", "pytest"]:
+        runner = command_parts(runtime_spec["python"]) + runner[1:]
+    cmd = runner + [test_file, "-v", "--tb=short"]
     log.debug("validate_node | Running: %s", cmd)
     if runtime_spec:
+        job_key = Path(test_file).stem
+        if job_lineage:
+            import hashlib
+            import json
+
+            payload_identity = json.dumps(
+                [job_lineage, script_source, test_source, runtime_spec], sort_keys=True, default=str,
+            )
+            job_key += "_" + hashlib.sha256(payload_identity.encode()).hexdigest()[:20]
         try:
             result = run_task(
                 {
                     "task_path": "core.plugins.framework_tasks.run_tests",
                     "payload": {
                         "cmd": cmd,
-                        "cmd_prefix": command_parts(test_runner),
+                        "cmd_prefix": runner,
                         "cmd_suffix": ["-v", "--tb=short"],
                         "test_path": test_name or Path(test_file).name,
                         "staged_files": {
@@ -344,8 +358,8 @@ def _run_tests(
                     "cwd": runtime_spec.get("cwd"),
                     "pythonpath_entries": list(runtime_spec.get("pythonpath_entries") or []),
                     "env": dict(runtime_spec.get("env") or {}),
-                    "job_id": f"validate_{Path(test_file).stem}",
-                    "job_dir": str(resolve_dev_path(f"dev/experiments/validation/jobs/{Path(test_file).stem}")),
+                    "job_id": f"validate_{job_key}",
+                    "job_dir": str(resolve_dev_path(f"dev/experiments/validation/jobs/{job_key}")),
                 },
                 profile or {},
                 "validate",
@@ -354,6 +368,11 @@ def _run_tests(
             return str(result.get("output") or "")
         except Exception as exc:
             return f"ERROR running tests: {exc}"
+    # Generated tests outside the checkout must not collect sibling Temp directories.
+    test_path = Path(test_file).resolve()
+    if (not test_path.is_relative_to(Path.cwd()) and any(Path(arg).stem == "pytest" for arg in cmd)
+            and not any(arg == "--rootdir" or arg.startswith("--rootdir=") for arg in cmd)):
+        cmd.append("--rootdir=" + str(test_path.parent))
     try:
         result = subprocess.run(
             cmd,

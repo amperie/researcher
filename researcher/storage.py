@@ -32,6 +32,11 @@ class FileStore:
         return json.loads(FileStore.text(path, encoding="utf-8-sig"))
 
     @staticmethod
+    def resource_json(resource):
+        """Read an installed package resource, including zipped distributions."""
+        return json.loads(resource.read_text(encoding="utf-8"))
+
+    @staticmethod
     def binary(path):
         return Path(path).read_bytes()
 
@@ -50,11 +55,20 @@ class FileStore:
             tmp.unlink(missing_ok=True)
 
     @staticmethod
+    def link(source, target):
+        """Atomically expose a completed file without overwriting an existing path."""
+        import os
+        os.link(source, target)
+
+    @staticmethod
     def append_result(folder, result):
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / "results.jsonl").open("a", encoding="utf8") as stream:
+            import os
             print(json.dumps(result, default=str), file=stream)
+            stream.flush()
+            os.fsync(stream.fileno())
 
     @staticmethod
     def tail(path, size=8192):

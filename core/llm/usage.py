@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 from uuid import uuid4
+from researcher.events import emit, scope as event_scope
 
 from psycopg.types.json import Jsonb
 from core.platform.database import Database
@@ -62,6 +63,8 @@ def start_call(step: str, provider: str, model: str) -> dict:
         "startedAt": datetime.now(timezone.utc).isoformat(), "finishedAt": None,
     }
     _publish(event)
+    with event_scope(call_id=event["callId"], stage=step):
+        emit("llm.call", "started")
     return event
 
 
@@ -85,6 +88,11 @@ def finish_call(event: dict, response=None, status: str = "succeeded") -> dict:
         "finishedAt": datetime.now(timezone.utc).isoformat(),
     }
     _publish(result)
+    with event_scope(call_id=result["callId"], stage=result["step"]):
+        # The source usage contract retains its original wire shape.
+        duration = (datetime.fromisoformat(result["finishedAt"]) - datetime.fromisoformat(result["startedAt"])).total_seconds()*1000
+        emit("llm.call", result["status"], duration_ms=max(0, duration),
+             counts={"input_tokens":result["promptTokens"], "output_tokens":result["completionTokens"], "total_tokens":result["totalTokens"]})
     return result
 
 

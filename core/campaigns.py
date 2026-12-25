@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from researcher.titles import short_title
 from researcher.storage import FileStore
 from copy import deepcopy
 from pathlib import Path
@@ -17,7 +18,7 @@ from core.handoffs import (
 from core.memory import MemoryService, build_memory_record
 from core.utils.logger import get_logger
 from core.utils.profile_loader import load_profile
-from main import build_initial_state, run_pipeline_graph
+from core.application import build_initial_state, run_pipeline_graph
 
 log = get_logger(__name__)
 
@@ -96,7 +97,7 @@ def run_campaign(config_path: str | Path, *, dry_run: bool = False) -> dict[str,
         raise ValueError("Unable to resolve a base proposal template for the campaign")
 
     campaign_id = str(cfg.get("campaign_id") or f"campaign:{uuid4()}").strip()
-    campaign_title = str(cfg.get("campaign_title") or campaign_id).strip()
+    campaign_title = short_title(cfg.get("campaign_title") or base_direction)
     root_run_family_id = str(cfg.get("root_run_family_id") or campaign_id).strip()
     root_research_direction = str(cfg.get("root_research_direction") or base_direction).strip()
     variants = materialize_variants(base_proposal, cfg)
@@ -212,6 +213,7 @@ def run_campaign(config_path: str | Path, *, dry_run: bool = False) -> dict[str,
                 "best_metric_name": str((final_state.get("evaluation_summary") or {}).get("best_metric_name") or ""),
                 "best_metric_value": (final_state.get("evaluation_summary") or {}).get("best_metric_value"),
                 "errors": list(final_state.get("errors") or []),
+                "pipeline_outcome": final_state.get("pipeline_outcome") or {},
             }
             campaign_runs.append(run_summary)
             checkpoint("running")
@@ -221,8 +223,9 @@ def run_campaign(config_path: str | Path, *, dry_run: bool = False) -> dict[str,
         except Exception:
             log.exception("Could not record campaign failure")
         raise
-    checkpoint("completed")
-    return {**campaign_summary, "runs": campaign_runs}
+    status = "completed" if all(r["pipeline_outcome"].get("status", "completed") == "completed" for r in campaign_runs) else "partial"
+    checkpoint(status)
+    return {**campaign_summary, "runs": campaign_runs, "status": status}
 
 
 def _resolve_campaign_base(profile: dict[str, Any], cfg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:

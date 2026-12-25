@@ -32,6 +32,8 @@ class Batch:
                 raise ValueError("Invalid resource or retries")
             if bool(host.get('cpu'))!=(j.get('device','gpu')=='cpu'):
                 raise ValueError("Device mismatch")
+            if j.get('recovery_policy', 'legacy') not in ('legacy', 'reconcile'):
+                raise ValueError('Invalid job recovery_policy')
             if 'ssh' in host and not host.get('python'):
                 raise ValueError("Remote Python required")
             for key in ('timeout','min_free_mib'):
@@ -72,9 +74,10 @@ def dispatch(folder,hosts,jobs,*,campaign_id=None):
     for name,j in jobs.items():
         request=dict(task=name,request_id=name,host=j['host'],priority=0,retries=j.get('retries',0),plan=key)
         if campaign_id:request['campaign_id']=campaign_id
+        if 'recovery_policy' in j:request['recovery_policy']=j['recovery_policy']
         job=q.submit(request,['run'])
         ids[name]=job['id']
-        if job['state']=='failed':q.change(job['id'],'resume')
+        if job['state']=='failed' and not job.get('recovery_required'):q.change(job['id'],'resume')
     scheduler=Scheduler(q,folder,{j['host']:hosts[j['host']] for j in jobs.values()},batch)
     scheduler.start()
     try:

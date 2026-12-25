@@ -1,5 +1,6 @@
 """Durable, single-controller queue. All transitions serialize in SQLite."""
 from contextlib import contextmanager
+from pathlib import Path
 import json
 import sqlite3
 import time
@@ -14,7 +15,7 @@ class QueueReader:
     """Read a configured queue without starting a scheduler or creating tables."""
 
     def __init__(self, path):
-        self.path = path.resolve()
+        self.path = Path(path).resolve()
 
     @contextmanager
     def transaction(self):
@@ -32,13 +33,40 @@ class QueueReader:
             raise KeyError(job)
         return json.loads(row[0])
 
+    @classmethod
+    def dependency(cls, db, j):
+        parent = j['request'].get('after')
+        if not parent:
+            return {}
+        seen = {j['id']}
+        immediate = parent
+        while parent:
+            if parent in seen:
+                return dict(dependency_status='blocked', blocked_by=parent, blocked_reason='dependency cycle')
+            seen.add(parent)
+            try:
+                prerequisite = cls.read(db, parent)
+            except KeyError:
+                return dict(dependency_status='blocked', blocked_by=parent, blocked_reason='missing prerequisite')
+            state = prerequisite['state']
+            if state == 'succeeded':
+                return dict(dependency_status='ready' if parent == immediate else 'waiting')
+            if state in ('failed', 'cancelled'):
+                return dict(dependency_status='blocked', blocked_by=parent, blocked_reason=f'prerequisite {state}: {parent}')
+            parent = prerequisite['request'].get('after')
+        return dict(dependency_status='waiting')
+
+    @classmethod
+    def projected(cls, db, j):
+        return {**j, **cls.dependency(db, j)} if j['state'] == 'queued' else j
+
     def get(self, job):
         with self.transaction() as db:
-            return self.read(db,job)
+            return self.projected(db, self.read(db, job))
 
     def listing(self, limit=100):
         with self.transaction() as db:
-            return [json.loads(r[0]) for r in db.execute(
+            return [self.projected(db, json.loads(r[0])) for r in db.execute(
                 "SELECT data FROM jobs ORDER BY created DESC LIMIT ?", (limit,))]
 
     def events(self, job):
@@ -55,7 +83,7 @@ class QueueReader:
 
 class Queue(QueueReader):
     def __init__(self, path):
-        self.path = path
+        self.path = Path(path).resolve()
         with self.transaction() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, request_id TEXT UNIQUE,
@@ -111,7 +139,9 @@ class Queue(QueueReader):
             if action=='cancel' and state in ('queued','running','cancelling'):
                 j['state'] = 'cancelled' if state=='queued' else 'cancelling'
             elif action=='resume' and state in ('failed','cancelled'):
-                j.update(state='queued', ready=0, attempts=0)
+                j.update(state='queued', ready=max(0, j.get('recovery_not_before', 0)), attempts=0)
+                j.pop('recovery_required', None)
+                j.pop('recovery_reason', None)
             elif action=='priority' and state=='queued' and priority is not None:
                 j['priority'] = priority
             else:
@@ -122,30 +152,53 @@ class Queue(QueueReader):
         with self.transaction() as db:
             db.execute("INSERT OR REPLACE INTO workers VALUES(?,?,?)",(name,time.time(),json.dumps(info)))
 
+    @staticmethod
+    def worker_busy(db, worker):
+        return db.execute("SELECT 1 FROM jobs WHERE state IN ('running','cancelling') AND json_extract(data,'$.worker')=?", (worker,)).fetchone()
+
     def claim(self, worker, host, accepts, device=None):
-        with self.transaction() as db:
-            if db.execute("SELECT 1 FROM jobs WHERE state IN ('running','cancelling') AND json_extract(data,'$.worker')=?",(worker,)).fetchone():
+        # Snapshot candidates without holding a write lock during a provider call.
+        with QueueReader.transaction(self) as db:
+            if self.worker_busy(db, worker):
                 return
-            for (raw,) in db.execute("SELECT data FROM jobs WHERE state='queued' ORDER BY priority DESC,created").fetchall():
+            candidates = [raw for (raw,) in db.execute(
+                "SELECT data FROM jobs WHERE state='queued' ORDER BY priority DESC,created")
+                if (j := json.loads(raw))['ready'] <= time.time()
+                and self.dependency(db, j).get('dependency_status') not in ('waiting', 'blocked')]
+        for raw in candidates:
+            j = json.loads(raw)
+            job_id = j['id']
+            if not accepts(j):
+                continue
+            # Compare-and-set the exact candidate, including priority/request,
+            # and recheck dependencies and worker ownership under the lock.
+            with self.transaction() as db:
+                if self.worker_busy(db, worker):
+                    return
+                current = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
+                if not current or current[0] != raw:
+                    continue
                 j = json.loads(raw)
-                if j['ready']>time.time() or not accepts(j):
+                if j['state'] != 'queued' or j['ready'] > time.time() or self.dependency(db, j).get('dependency_status') in ('waiting', 'blocked'):
                     continue
-                dep = j['request'].get('after')
-                if dep and self.read(db,dep)['state']!='succeeded':
-                    continue
-                if device and device!='cpu':j['device']=device
+                if device and device != 'cpu':
+                    j['device'] = device
+                j.pop('recovery_not_before', None)
                 j.update(state='running', worker=worker, lease=uuid4().hex, host=j['host'] or host,
                          attempts=j['attempts']+1)
                 return self.write(db,j,'claimed')
 
-    def finish(self, claim, ok, message, result=None, *, busy=False):
+    def finish(self, claim, ok, message, result=None, *, busy=False, uncertain=False):
         with self.transaction() as db:
             j = self.read(db,claim['id'])
             if not j['lease'] or j['lease']!=claim['lease']:
                 raise Conflict('Expired claim')
             if j['state']=='cancelling':
-                j['state']='cancelled'
-            elif busy:
+                if uncertain and j['request'].get('recovery_policy') == 'reconcile':
+                    j.update(state='failed', recovery_required=True, recovery_reason=message)
+                else:
+                    j['state']='cancelled'
+            elif busy and not (uncertain and j['request'].get('recovery_policy') == 'reconcile'):
                 j.update(state='queued',ready=time.time()+5,attempts=j['attempts']-1,host=j['request'].get('host'))
                 j.pop('device',None)
             elif ok:
@@ -155,10 +208,16 @@ class Queue(QueueReader):
                     j['state']='succeeded'
                 else:
                     j.update(stage=j['stages'][idx], state='queued', attempts=0, ready=0)
+            elif j['request'].get('recovery_policy') == 'reconcile':
+                # A failed or interrupted command can already have made an
+                # external change. Never infer that replay is safe.
+                j.update(state='failed', recovery_required=True, recovery_reason=message)
             elif j['attempts']<=j['request']['retries']:
                 j.update(state='queued',ready=time.time()+30*j['attempts'])
             else:
                 j['state']='failed'
+            if j.get('recovery_required') and uncertain:
+                j['recovery_not_before']=time.time()+45
             j.update(lease=None,worker=None)
             return self.write(db,j,message)
 
@@ -167,6 +226,13 @@ class Queue(QueueReader):
         with self.transaction() as db:
             for (raw,) in db.execute("SELECT data FROM jobs WHERE state IN ('running','cancelling')").fetchall():
                 j=json.loads(raw)
-                j.update(state='cancelled' if j['state']=='cancelling' else 'queued',
-                         lease=None,worker=None,ready=time.time()+45)
-                self.write(db,j,'controller restarted; keep finished stages')
+                if j['request'].get('recovery_policy') == 'reconcile':
+                    j.update(state='failed', recovery_required=True,
+                             recovery_reason='controller restarted with an unresolved execution',
+                             lease=None, worker=None, ready=time.time()+45)
+                    j['recovery_not_before']=j['ready']
+                    self.write(db,j,'controller restarted; reconcile external effects before resume')
+                else:
+                    j.update(state='cancelled' if j['state']=='cancelling' else 'queued',
+                             lease=None,worker=None,ready=time.time()+45)
+                    self.write(db,j,'controller restarted; keep finished stages')

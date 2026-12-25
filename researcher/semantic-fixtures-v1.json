@@ -1,0 +1,619 @@
+{
+  "description": "Synthetic valid declaration exercises all 18 semantic models. Negative cases replace or add one named value using JSON pointer; each independently violates strict v1.",
+  "valid": {
+    "api": "researcher.presentation/1",
+    "resource": {
+      "kind": "trial",
+      "id": "trial-12",
+      "revision": "r3"
+    },
+    "view": "overview",
+    "title": "Synthetic held-out scientific comparison",
+    "state": "ready",
+    "models": [
+      {
+        "id": "objective-1",
+        "type": "objective",
+        "text": "Does calibration reduce held-out error?",
+        "context": "Synthetic paired readings",
+        "success_criteria": [
+          "Evidence from the held-out split"
+        ]
+      },
+      {
+        "id": "finding-1",
+        "type": "finding",
+        "text": "Fitted model had lower error here.",
+        "status": "observed",
+        "limitations": [
+          "One split; not proof of generalization."
+        ],
+        "evidence_refs": [
+          "predictions-12"
+        ]
+      },
+      {
+        "id": "mae-1",
+        "type": "metric_comparison",
+        "metric_id": "mean_absolute_error",
+        "label": "Mean absolute error",
+        "unit": "target units",
+        "format": {
+          "kind": "decimal",
+          "precision": 3
+        },
+        "objective": {
+          "kind": "minimize"
+        },
+        "value": 0.117,
+        "baseline": {
+          "label": "Constant prediction",
+          "value": 0.949
+        },
+        "comparison": {
+          "status": "comparable",
+          "protocol_id": "heldout-v1",
+          "scope": "same 120 held-out samples",
+          "sample_size": 120
+        },
+        "evidence_refs": [
+          "predictions-12"
+        ]
+      },
+      {
+        "id": "table-1",
+        "type": "comparison_table",
+        "columns": [
+          {
+            "id": "mae",
+            "label": "Mean absolute error",
+            "unit": "target units",
+            "format": {
+              "kind": "decimal",
+              "precision": 3
+            },
+            "objective": {
+              "kind": "minimize"
+            }
+          }
+        ],
+        "rows": [
+          {
+            "id": "candidate",
+            "label": "Fitted model",
+            "values": [
+              {
+                "column_id": "mae",
+                "value": 0.117
+              }
+            ]
+          },
+          {
+            "id": "control",
+            "label": "Control",
+            "values": [
+              {
+                "column_id": "mae",
+                "value": 0.949
+              }
+            ]
+          }
+        ],
+        "comparison": {
+          "status": "comparable",
+          "protocol_id": "heldout-v1",
+          "scope": "same 120 held-out samples",
+          "sample_size": 120
+        }
+      },
+      {
+        "id": "series-1",
+        "type": "series",
+        "metric_id": "mean_absolute_error",
+        "label": "Mean absolute error",
+        "unit": "target units",
+        "format": {
+          "kind": "decimal",
+          "precision": 3
+        },
+        "axis": {
+          "kind": "numeric",
+          "label": "Iteration"
+        },
+        "comparison": {
+          "status": "comparable",
+          "protocol_id": "heldout-v1",
+          "scope": "same 120 held-out samples",
+          "sample_size": 120
+        },
+        "series": [
+          {
+            "id": "fit",
+            "label": "Held-out model",
+            "points": [
+              {
+                "x": 1,
+                "value": 0.2
+              },
+              {
+                "x": 2,
+                "value": null,
+                "missing_reason": "Iteration not saved"
+              },
+              {
+                "x": 3,
+                "value": 0.117
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "graph-1",
+        "type": "graph",
+        "nodes": [
+          {
+            "id": "model",
+            "label": "Fitted model"
+          },
+          {
+            "id": "data",
+            "label": "Held-out data"
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge",
+            "source": "model",
+            "target": "data",
+            "label": "Evaluated on"
+          }
+        ]
+      },
+      {
+        "id": "matrix-1",
+        "type": "matrix",
+        "rows": [
+          {
+            "id": "trial-a",
+            "label": "Trial A"
+          },
+          {
+            "id": "trial-b",
+            "label": "Trial B"
+          }
+        ],
+        "columns": [
+          {
+            "id": "dry",
+            "label": "Dry"
+          },
+          {
+            "id": "wet",
+            "label": "Wet"
+          }
+        ],
+        "values": [
+          [
+            0.12,
+            0.15
+          ],
+          [
+            null,
+            0.11
+          ]
+        ],
+        "unit": "target units",
+        "missing_reason": "Trial B dry measurement not recorded"
+      },
+      {
+        "id": "timeline-1",
+        "type": "timeline",
+        "events": [
+          {
+            "id": "sample",
+            "label": "Sample",
+            "status": "completed",
+            "observed": true,
+            "time": "2024-12-01T08:00:00Z",
+            "ref": "stage-1"
+          },
+          {
+            "id": "follow",
+            "label": "Independent replication",
+            "status": "proposed",
+            "observed": false
+          }
+        ]
+      },
+      {
+        "id": "progress-1",
+        "type": "progress",
+        "status": "running",
+        "completed": 2,
+        "total": 3,
+        "reason": "Verification is pending"
+      },
+      {
+        "id": "status-1",
+        "type": "status",
+        "status": "partial",
+        "label": "Incomplete evaluation",
+        "reason": "One trial missing evidence"
+      },
+      {
+        "id": "hypothesis-1",
+        "type": "hypothesis",
+        "text": "Calibration reduces error",
+        "status": "inconclusive",
+        "limitations": [
+          "Single held-out split"
+        ],
+        "evidence_refs": [
+          "predictions-12"
+        ]
+      },
+      {
+        "id": "decision-1",
+        "type": "decision",
+        "text": "Request independent replication",
+        "status": "proposed",
+        "rationale": "One split only",
+        "next_step": "Check a new held-out split",
+        "evidence_refs": [
+          "predictions-12"
+        ]
+      },
+      {
+        "id": "evidence-1",
+        "type": "evidence_list",
+        "items": [
+          {
+            "ref": "stage-1",
+            "label": "Sampling event",
+            "kind": "stage",
+            "description": "Recorded stage, no data export"
+          }
+        ]
+      },
+      {
+        "id": "artifact-1",
+        "type": "artifact_list",
+        "items": [
+          {
+            "ref": "predictions-12",
+            "label": "Held-out predictions",
+            "kind": "table",
+            "handle": "predictions-12"
+          }
+        ]
+      },
+      {
+        "id": "resources-1",
+        "type": "resource_list",
+        "items": [
+          {
+            "ref": "linked-trial",
+            "label": "Related trial",
+            "kind": "trial",
+            "status": "recorded"
+          }
+        ]
+      },
+      {
+        "id": "intervention-1",
+        "type": "intervention",
+        "text": "Retry reading the source if unavailable",
+        "status": "recommended",
+        "action_refs": [
+          "refresh"
+        ]
+      },
+      {
+        "id": "form-1",
+        "type": "form",
+        "fields": [
+          {
+            "id": "question",
+            "kind": "text",
+            "label": "Question",
+            "required": true,
+            "value": "What was measured?"
+          }
+        ],
+        "action_ref": "ask"
+      },
+      {
+        "id": "diagnostics-1",
+        "type": "diagnostics",
+        "items": [
+          {
+            "label": "Run metadata",
+            "value": {
+              "revision": "r3",
+              "seed": 31
+            }
+          },
+          {
+            "label": "Original source",
+            "ref": "predictions-12"
+          }
+        ]
+      }
+    ],
+    "sections": [
+      {
+        "id": "section-1",
+        "intent": "understand_objective",
+        "model_ref": "objective-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-2",
+        "intent": "understand_finding",
+        "model_ref": "finding-1",
+        "priority": "primary",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-3",
+        "intent": "compare_outcomes",
+        "model_ref": "mae-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-4",
+        "intent": "compare_trials",
+        "model_ref": "table-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-5",
+        "intent": "observe_trend",
+        "model_ref": "series-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-6",
+        "intent": "explore_relationships",
+        "model_ref": "graph-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-7",
+        "intent": "explore_matrix",
+        "model_ref": "matrix-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-8",
+        "intent": "track_workflow",
+        "model_ref": "timeline-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-9",
+        "intent": "monitor_progress",
+        "model_ref": "progress-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-10",
+        "intent": "monitor_health",
+        "model_ref": "status-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-11",
+        "intent": "evaluate_hypothesis",
+        "model_ref": "hypothesis-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-12",
+        "intent": "understand_decision",
+        "model_ref": "decision-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-13",
+        "intent": "inspect_evidence",
+        "model_ref": "evidence-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-14",
+        "intent": "inspect_artifacts",
+        "model_ref": "artifact-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-15",
+        "intent": "browse_resources",
+        "model_ref": "resources-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-16",
+        "intent": "resolve_intervention",
+        "model_ref": "intervention-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-17",
+        "intent": "configure",
+        "model_ref": "form-1",
+        "priority": "context",
+        "disclosure": "default"
+      },
+      {
+        "id": "section-18",
+        "intent": "inspect_diagnostics",
+        "model_ref": "diagnostics-1",
+        "priority": "context",
+        "disclosure": "default"
+      }
+    ],
+    "actions": [
+      {
+        "id": "refresh",
+        "kind": "refresh",
+        "label": "Refresh",
+        "resource_ref": "trial-12",
+        "availability": "available"
+      },
+      {
+        "id": "artifact-action",
+        "kind": "open_artifact",
+        "label": "Open held-out predictions",
+        "resource_ref": "trial-12",
+        "target_ref": "predictions-12",
+        "availability": "available"
+      },
+      {
+        "id": "ask",
+        "kind": "ask_archive",
+        "label": "Ask about evidence",
+        "resource_ref": "trial-12",
+        "availability": "disabled",
+        "disabled_reason": "This synthetic trial is not an archive",
+        "input_ref": "form-1"
+      }
+    ]
+  },
+  "negative": [
+    {
+      "id": "objective-empty",
+      "path": "/models/0/text",
+      "value": "",
+      "reason": "text cannot be empty"
+    },
+    {
+      "id": "finding-wrong-status",
+      "path": "/models/1/status",
+      "value": "perfect",
+      "reason": "unknown epistemic status"
+    },
+    {
+      "id": "metric-null-no-reason",
+      "path": "/models/2/value",
+      "value": null,
+      "reason": "null requires missing reason"
+    },
+    {
+      "id": "table-unknown-column",
+      "path": "/models/3/rows/0/values/0/column_id",
+      "value": "other",
+      "reason": "one value per declared column"
+    },
+    {
+      "id": "series-unordered",
+      "path": "/models/4/series/0/points/2/x",
+      "value": 0,
+      "reason": "numeric x-axis strictly increasing"
+    },
+    {
+      "id": "graph-dangling-edge",
+      "path": "/models/5/edges/0/target",
+      "value": "unknown",
+      "reason": "dangling graph endpoint"
+    },
+    {
+      "id": "matrix-wrong-shape",
+      "path": "/models/6/values",
+      "value": [
+        [
+          1
+        ]
+      ],
+      "reason": "matrix dimensions must match labels"
+    },
+    {
+      "id": "timeline-infer-success",
+      "path": "/models/7/events/1/status",
+      "value": "completed",
+      "reason": "unobserved cannot claim success"
+    },
+    {
+      "id": "progress-overflow",
+      "path": "/models/8/completed",
+      "value": 4,
+      "reason": "completed cannot exceed total"
+    },
+    {
+      "id": "status-no-label",
+      "path": "/models/9/label",
+      "value": "",
+      "reason": "status requires meaningful label"
+    },
+    {
+      "id": "hypothesis-unknown-enum",
+      "path": "/models/10/status",
+      "value": "true",
+      "reason": "unknown epistemic status"
+    },
+    {
+      "id": "decision-missing-evidence",
+      "path": "/models/11/evidence_refs",
+      "value": [
+        "does-not-exist"
+      ],
+      "reason": "declared evidence only"
+    },
+    {
+      "id": "evidence-ref-conflict",
+      "path": "/models/12/items/0/ref",
+      "value": "predictions-12",
+      "reason": "globally unique references"
+    },
+    {
+      "id": "artifact-path",
+      "path": "/models/13/items/0/handle",
+      "value": "../../a",
+      "reason": "opaque catalog ID only"
+    },
+    {
+      "id": "resource-invalid-kind",
+      "path": "/models/14/items/0/kind",
+      "value": "database",
+      "reason": "known resource kind"
+    },
+    {
+      "id": "intervention-unknown-action",
+      "path": "/models/15/action_refs",
+      "value": [
+        "untrusted"
+      ],
+      "reason": "known action only"
+    },
+    {
+      "id": "form-default-type",
+      "path": "/models/16/fields/0/value",
+      "value": 42,
+      "reason": "text field must be text"
+    },
+    {
+      "id": "diagnostic-conflicting-input",
+      "path": "/models/17/items/1/value",
+      "value": {
+        "raw": "also value"
+      },
+      "reason": "exactly one value or ref"
+    }
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "api": "researcher.presentation/1",
+  "resource": {
+    "kind": "trial",
+    "id": "heldout-trial",
+    "revision": "fixture-1"
+  },
+  "view": "overview",
+  "title": "Transit arrival prediction: held-out comparison",
+  "state": "ready",
+  "models": [
+    {
+      "id": "objective",
+      "type": "objective",
+      "text": "Compare arrival prediction error on the same four held-out observations."
+    },
+    {
+      "id": "finding",
+      "type": "finding",
+      "status": "observed",
+      "text": "Candidate error was lower on this synthetic held-out sample.",
+      "limitations": [
+        "Four synthetic observations; not evidence of deployment performance."
+      ],
+      "evidence_refs": [
+        "arrival-errors"
+      ],
+      "authorship": "Deterministic fixture calculation"
+    },
+    {
+      "id": "mae",
+      "type": "metric_comparison",
+      "metric_id": "transit.mean-absolute-error",
+      "label": "Mean absolute error",
+      "unit": "minutes",
+      "format": {
+        "kind": "decimal",
+        "precision": 2
+      },
+      "objective": {
+        "kind": "minimize"
+      },
+      "value": 1.25,
+      "baseline": {
+        "label": "Constant reference",
+        "value": 4.0
+      },
+      "comparison": {
+        "status": "comparable",
+        "protocol_id": "synthetic-holdout-v1",
+        "scope": "Same four held-out observations",
+        "sample_size": 4,
+        "aggregation": "Arithmetic mean of absolute errors"
+      },
+      "evidence_refs": [
+        "arrival-errors"
+      ]
+    },
+    {
+      "id": "decision",
+      "type": "decision",
+      "status": "proposed",
+      "text": "Validate with independent real-world observations before deployment.",
+      "rationale": "The synthetic sample is not representative of route and seasonal variability.",
+      "evidence_refs": [
+        "arrival-errors"
+      ]
+    },
+    {
+      "id": "artifacts",
+      "type": "artifact_list",
+      "items": [
+        {
+          "ref": "arrival-errors",
+          "label": "Held-out arrival errors",
+          "kind": "table",
+          "handle": "arrival-errors",
+          "source": "Synthetic transit fixture",
+          "availability": "available"
+        }
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "id": "section-objective",
+      "intent": "understand_objective",
+      "model_ref": "objective",
+      "priority": "primary",
+      "disclosure": "default"
+    },
+    {
+      "id": "section-finding",
+      "intent": "understand_finding",
+      "model_ref": "finding",
+      "priority": "primary",
+      "disclosure": "default"
+    },
+    {
+      "id": "section-mae",
+      "intent": "compare_outcomes",
+      "model_ref": "mae",
+      "priority": "primary",
+      "disclosure": "default"
+    },
+    {
+      "id": "section-decision",
+      "intent": "understand_decision",
+      "model_ref": "decision",
+      "priority": "context",
+      "disclosure": "default"
+    },
+    {
+      "id": "section-artifacts",
+      "intent": "inspect_artifacts",
+      "model_ref": "artifacts",
+      "priority": "context",
+      "disclosure": "default"
+    }
+  ],
+  "actions": []
+}

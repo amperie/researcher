@@ -2,18 +2,28 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 from typing import Any, Protocol
 
 import pymongo
+from bson import json_util
 
 from configs.config import get_config
 from core.memory.models import MemoryRecord, ResearchKGUpdate
+from core.memory.projection_journal import MongoProjectionJournal, public_record, tombstoned
 from core.memory.research_kg import GraphCanonicalCandidate, GraphCanonicalLookup
 from core.tools.chroma_tool import ChromaStore
 from core.utils.logger import get_logger
 
 log = get_logger(__name__)
+
+
+def _bson_content_hash(value: Any) -> str:
+    """Canonical hash matching the Mongo driver's serialization semantics."""
+    encoded = json_util.dumps(value, sort_keys=True, separators=(",", ":"),
+                              json_options=json_util.CANONICAL_JSON_OPTIONS)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 class MemoryDocumentStore(Protocol):
@@ -87,43 +97,37 @@ class MongoMemoryDocumentStore:
     def collection(self) -> Any:
         return self.client[self.db_name][self.collection_name]
 
-    def upsert(self, record: MemoryRecord) -> None:
-        doc = dict(record)
-        log.debug(
-            "memory.backends | Mongo upsert memory record id=%r db=%r collection=%r",
-            doc.get("record_id"),
-            self.db_name,
-            self.collection_name,
+    @property
+    def projection_journal(self) -> MongoProjectionJournal:
+        """Optional durable capability; the public document protocol is unchanged."""
+        return MongoProjectionJournal(
+            self.collection, domain=self.domain, content_hash=_bson_content_hash,
+            duplicate_key_error=pymongo.errors.DuplicateKeyError,
         )
-        key = {"record_id": doc["record_id"]}
-        if self.domain:
-            if doc.get("domain") != self.domain:
-                raise ValueError("Memory domain does not match the configured profile")
-            key["domain"] = self.domain
-        self.collection.replace_one(key, doc, upsert=True)
+
+    def upsert(self, record: MemoryRecord) -> None:
+        self.projection_journal.write_canonical(record)
 
     def get(self, record_id: str) -> MemoryRecord | None:
-        log.debug("memory.backends | Mongo get memory record id=%r", record_id)
-        key = {"record_id": record_id}
+        journal = self.projection_journal
+        doc = journal.snapshot(record_id)
+        if doc is not None:
+            return public_record(doc) if not tombstoned(doc) else None
+        # Experiment IDs predate run-scoped canonical IDs. Resolve this old
+        # read alias only within a profile and only if unambiguous, including
+        # tombstones when detecting ambiguity. Writes always use exact IDs.
         if self.domain:
-            key["domain"] = self.domain
-        doc = self.collection.find_one(key)
-        if not doc:
-            log.debug("memory.backends | Mongo memory record not found id=%r", record_id)
-            return None
-        doc.pop("_id", None)
-        return doc
+            matches = list(journal.snapshots({
+                "object_type": "experiment_result",
+                "metadata.experiment_id": record_id,
+            }, limit=2))
+            if len(matches) == 1 and not tombstoned(matches[0]):
+                return public_record(matches[0])
+        return None
 
     def find(self, filters: dict[str, Any], limit: int = 50) -> list[MemoryRecord]:
-        log.debug("memory.backends | Mongo find filters=%s limit=%d", filters, limit)
-        if self.domain:
-            if filters.get("domain", self.domain) != self.domain:
-                return []
-            filters = {**filters, "domain": self.domain}
-        docs = list(self.collection.find(filters).limit(limit))
-        for doc in docs:
-            doc.pop("_id", None)
-        return docs
+        return [public_record(doc) for doc in self.projection_journal.snapshots(
+            filters, limit=limit, include_deleted=False)]
 
 
 @dataclass
@@ -137,6 +141,14 @@ class ChromaMemoryVectorStore:
         if self.store is None:
             log.debug("memory.backends | Creating Chroma memory vector store collection=%r", self.collection_name)
             self.store = ChromaStore(collection_name=self.collection_name)
+
+    @property
+    def projection_identity(self) -> str:
+        if isinstance(self.store, ChromaStore):
+            cfg = get_config()
+            return "chroma:" + _bson_content_hash([cfg.chroma_host, cfg.chroma_port,
+                cfg.chroma_ssl, self.store._collection_name])
+        return "chroma:" + _bson_content_hash([self.collection_name])
 
     def upsert(self, record_id: str, document: str, metadata: dict[str, Any]) -> None:
         log.debug(
@@ -163,7 +175,7 @@ class ChromaMemoryVectorStore:
             log.debug("memory.backends | Chroma delete vector id=%r", record_id)
             delete(record_id)
         else:
-            log.debug("memory.backends | Chroma delete skipped; underlying store has no delete method")
+            raise NotImplementedError("Chroma underlying store has no delete capability")
 
     def list_ids(self, *, domain: str | None = None) -> list[str]:
         list_ids = getattr(self.store, "list_ids", None)
@@ -175,6 +187,10 @@ class ChromaMemoryVectorStore:
 
 class NoopMemoryGraphStore(GraphCanonicalLookup):
     """Placeholder graph store until a concrete backend is configured."""
+
+    @property
+    def projection_identity(self) -> str:
+        return "noop"
 
     def upsert(self, record: MemoryRecord, *, kg_update: ResearchKGUpdate) -> None:
         log.debug("memory.backends | Noop graph upsert ignored id=%r", record.get("record_id"))
@@ -237,6 +253,10 @@ class Neo4jMemoryGraphStore(GraphCanonicalLookup):
         close = getattr(self.driver, "close", None)
         if callable(close):
             close()
+
+    @property
+    def projection_identity(self) -> str:
+        return "neo4j:" + _bson_content_hash([self.uri, self.username, self.database])
 
     def upsert(self, record: MemoryRecord, *, kg_update: ResearchKGUpdate) -> None:
         record_id = str(record.get("record_id") or "")
@@ -393,6 +413,8 @@ class Neo4jMemoryGraphStore(GraphCanonicalLookup):
             MATCH (node:ResearchKGNode)
             WHERE ($node_type IS NULL OR node.node_type = $node_type)
               AND ($node_key IS NULL OR node.canonical_id = $node_key OR node.display_name = $node_key)
+              AND (EXISTS { MATCH (:ResearchKGRecord)-[:PROJECTS_NODE]->(node) }
+                   OR EXISTS { MATCH (node)-[:KG_RELATION]-() })
             OPTIONAL MATCH (record:ResearchKGRecord)-[:PROJECTS_NODE]->(node)
             RETURN {
                 node_type: node.node_type,
@@ -438,6 +460,8 @@ class Neo4jMemoryGraphStore(GraphCanonicalLookup):
             """
             MATCH (node:ResearchKGNode)
             WHERE node.domain = $domain AND node.node_type = $node_type
+              AND (EXISTS { MATCH (:ResearchKGRecord)-[:PROJECTS_NODE]->(node) }
+                   OR EXISTS { MATCH (node)-[:KG_RELATION]-() })
             RETURN {
                 canonical_id: node.canonical_id,
                 display_name: node.display_name,

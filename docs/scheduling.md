@@ -29,3 +29,26 @@ For a GPU host omit `cpu`, set `device` to `gpu` and specify `min_free_mib` on t
 Each journal owns a sibling `.jobs` directory containing queue state and attempt logs. Reuse both to resume failed jobs and reuse successful results. Start a fresh journal when inputs or worker code change. A busy host waits until available. Timeout covers execution, excluding queue time. Keep the controller running while workers execute. Other queues are never recovered or cancelled by this invocation.
 
 For direct queue clients install the `queue` extra and import `Researcher` from `researcher.execution.sdk`. The optional service uses the graph extra. Existing checkout imports under `core.execution` remain supported.
+
+### Durable queue lifecycle (optional)
+
+The optional queue SDK exposes `owner.backend` as a common execution facade:
+`submit(Submit(...))`, `observe(job)`, `report(job)`, `cancel(job)`,
+and `recover(job)` (reattach to the existing durable handle without replay).
+`resume(job)` is the separate explicit operator decision to replay. `capabilities` describes
+which controls the backend owns; only the scheduler claims and completes a
+lease. A job handle cannot be used in another queue. Queue and graph runtimes
+share the normalized lifecycle without sharing physical worker processes.
+Existing `Researcher.submit`, `Job.status`, `cancel`, `resume`, CLI and service
+routes remain the v1 public interfaces.
+
+New tasks that can have externally visible effects should opt into
+`recovery_policy="reconcile"` in the direct SDK submission or job plan.
+After ambiguous failure, controller interruption or unacknowledged cancellation,
+the queued task stops in `failed` with `recovery_required=true` and
+`recovery_reason`. No automatic replay occurs. Verify external state first;
+then an explicit `Job.resume()` acknowledges the decision to replay. A restarted
+controller retains its guard quarantine before a new claim. Existing jobs
+without this option keep historic retry and controller-restart behavior;
+worker guards use heartbeat, host/device locks and process termination, but
+neither guard nor queue can atomically certify third-party side effects.

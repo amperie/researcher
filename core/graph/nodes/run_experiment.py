@@ -81,6 +81,8 @@ def run_experiment_node(state: ResearchState, profile: dict) -> dict:
                     "run_experiment_node | Experiment complete — id=%s metrics=%s",
                     experiment_id, result.get("metrics"),
                 )
+            else:
+                errors.append(f"run_experiment: no result returned for {proposal_name}")
         except Exception as exc:
             log.error(
                 "run_experiment_node | Failed for proposal=%r: %s", proposal_name, exc, exc_info=True,

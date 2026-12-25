@@ -34,6 +34,10 @@ def install(app,loader=collect,answer=answer_model):
         if key not in archive(): raise HTTPException(404,"Run could not be found.")
         return app.state.archive[key]
 
+    # Additive read-only adapter hooks use this application's actual archive
+    # loader (including caller-injected loaders), not process-global state.
+    app.state.presentation_archive_detail = family
+
     @app.get("/runs")
     def runs(refresh:bool=False):
         rows=[]
@@ -42,6 +46,8 @@ def install(app,loader=collect,answer=answer_model):
             coverage=workflow_coverage(s for loop in f['loops'] for s in loop['steps'])
             rows.append(dict(id=f["id"],coverage=coverage,title=safe(f["title"]),profile=f["profile"],count=len(f["loops"]),years=sorted({d[:4] for d in dates}),last=dates[-1] if dates else ""))
         return dict(runs=sorted(rows,key=lambda r:r["last"],reverse=True),alerts=app.state.alerts)
+
+    app.state.presentation_archive_runs = runs
 
     @app.get("/runs/{key}")
     def detail(key:str):

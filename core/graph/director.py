@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from core.llm.factory import get_llm
+from core.graph.metrics import failed_evidence, finite_number
 from core.utils import extract_json_object
 
 log = logging.getLogger(__name__)
@@ -36,11 +37,12 @@ def ordered_decision(state):
         if results or not trial.get("id") or not 0 <= index < len(plan) or trial.get("name") != plan[index].get("name"):
             return stop("Conflicting evidence for failed ordered trial")
         return {"action": "recover"}
-    if len(results) != 1 or results[0].get("experiment_id") != trial["id"]:
+    if not trial.get("id") or len(results) != 1 or failed_evidence(results[0]) or results[0].get("experiment_id") != trial["id"]:
         return stop("Ordered trial missing its own verified result")
     gate = plan[index].get("gate")
-    value = (results[0].get("metrics") or {}).get(gate)
-    if gate and value not in (0, 1):
+    raw_metrics = results[0].get("metrics")
+    value = raw_metrics.get(gate) if isinstance(raw_metrics, dict) else None
+    if gate and finite_number(value) not in (0, 1):
         return stop(f"Missing or invalid gate: {gate}")
     if gate and value == 0:
         return {"action": "close_branch", "gate": gate, "parent_id": trial["id"]}
@@ -73,9 +75,30 @@ def implementation_decision(state, failure):
 
 
 def decide(profile, state):
-    """The model recommends an action. Only framework-approved transitions can run."""
+    """Approve one explicit follow-up; never return an unavailable entry route."""
+    decision = _recommend(profile, state)
+    if decision.get("action") == "stop":
+        return decision
+    action = decision.get("action")
+    target = {
+        **ENTRY, "advance": "prepare_experiment", "diagnose": "execute_experiment",
+    }.get(action)
+    steps = (profile.get("pipeline") or {}).get("steps")
+    if not target or (steps is not None and target not in steps):
+        return {**stop("Director continuation route unavailable in the configured pipeline"),
+                "recommended_action": action, "actual_action": "stop"}
+    return {**decision, "actual_action": action, "entry_stage": target}
+
+
+def _recommend(profile, state):
+    """Provider recommendations are translated to deterministic policy decisions."""
     if state.get("implementation_decision"):
-        return state["implementation_decision"]
+        decision = state["implementation_decision"]
+        if isinstance(decision, dict) and decision.get("action") == "stop":
+            return decision
+        return {**stop("Implementation retry must complete within the current graph"),
+                "recommended_action": decision.get("action") if isinstance(decision, dict) else None,
+                "actual_action": "stop"}
     if state.get("planning_error"):
         return stop(f"Planning retries exhausted: {state['planning_error']}")
     recovery = (state.get("trial_context") or {}).get("timeout_decision")
@@ -107,12 +130,16 @@ def decide(profile, state):
     policy = profile["director"]
     trial = state.get("trial_context") or {}
     results = state.get("experiment_results") or []
-    metrics = (results[0].get("metrics") or {}) if results else {}
+    raw_metrics = results[0].get("metrics") if results and not failed_evidence(results[0]) else {}
+    metrics = {k: v for k, v in raw_metrics.items() if finite_number(v, legacy=True) is not None} if isinstance(raw_metrics, dict) else {}
     if len(results) > 1:
         return stop("Ambiguous trial lineage")
+    comparison = (state.get("evaluation_summary") or {}).get("metric_comparison", {})
+    if not branch and comparison.get("status") in ("no_valid_results", "incomparable") and not trial.get("failure"):
+        return stop("No comparable metric evidence to act on")
     if not metrics and not trial.get("failure"):
         return stop("No trial evidence to act on")
-    if policy.get("stop_metric") and metrics.get(policy["stop_metric"]) == 1:
+    if policy.get("stop_metric") and finite_number(metrics.get(policy["stop_metric"])) == 1:
         return stop(f"Stop criterion met: {policy['stop_metric']}")
     options = {}
     if branch:
@@ -145,7 +172,10 @@ def decide(profile, state):
             response = model.invoke([("system", instructions), ("human", json.dumps(evidence, default=str))])
             decision = extract_json_object(response.content)
             if not branch:
-                return validate_decision(profile, state, decision)
+                approved = validate_decision(profile, state, decision)
+                proposed = decision.get("action")
+                return {**approved, "recommended_action": proposed if isinstance(proposed, str) else None,
+                        "actual_action": approved["action"]}
             key = decision.get("diagnostic")
             reason = decision.get("reason")
             if isinstance(reason, str) and reason.strip():

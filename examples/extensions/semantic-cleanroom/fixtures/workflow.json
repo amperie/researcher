@@ -1,0 +1,86 @@
+{
+  "api": "researcher.presentation/1",
+  "resource": {
+    "kind": "study",
+    "id": "pm25-calibration-holdout",
+    "revision": "sha256-57e93327e438c2234952026e7a1e3b584ab1024da0ad3611f83c7e2892260666"
+  },
+  "view": "workflow",
+  "title": "PM2.5 sensor calibration — synthetic held-out comparison",
+  "state": "ready",
+  "models": [
+    {
+      "id": "calibration-workflow",
+      "type": "timeline",
+      "description": "Recorded fixture and derived summaries, not a history of real measurements or model training.",
+      "events": [
+        {
+          "id": "record-fixture",
+          "label": "Record six synthetic paired readings",
+          "status": "recorded",
+          "observed": true,
+          "ref": "paired-pm25-readings"
+        },
+        {
+          "id": "apply-offset",
+          "label": "Record fixed-offset candidate readings",
+          "status": "recorded",
+          "observed": true,
+          "detail": "Subtract a fixed, predeclared 5 µg/m³ offset from each raw sensor reading. No fitting on the held-out rows.",
+          "ref": "paired-pm25-readings"
+        },
+        {
+          "id": "calculate-errors",
+          "label": "Summarize paired absolute errors",
+          "status": "recorded",
+          "observed": true,
+          "detail": "Arithmetic mean of absolute errors against the synthetic reference concentrations.",
+          "ref": "paired-pm25-readings"
+        },
+        {
+          "id": "field-validation",
+          "label": "Independent real-world validation",
+          "status": "proposed",
+          "observed": false,
+          "detail": "Not executed."
+        }
+      ],
+      "evidence_refs": [
+        "paired-pm25-readings"
+      ]
+    },
+    {
+      "id": "artifacts",
+      "type": "artifact_list",
+      "items": [
+        {
+          "ref": "paired-pm25-readings",
+          "label": "Six paired PM2.5 readings (JSON)",
+          "kind": "json",
+          "handle": "paired-pm25-readings",
+          "availability": "available",
+          "source": "Hand-authored synthetic PM2.5 calibration fixture; not field measurements",
+          "revision": "sha256-57e93327e438c2234952026e7a1e3b584ab1024da0ad3611f83c7e2892260666",
+          "description": "Original paired synthetic concentrations, fixed offset, absolute errors and protocol."
+        }
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "id": "section-calibration-workflow",
+      "intent": "track_workflow",
+      "model_ref": "calibration-workflow",
+      "priority": "primary",
+      "disclosure": "default"
+    },
+    {
+      "id": "section-artifacts",
+      "intent": "inspect_artifacts",
+      "model_ref": "artifacts",
+      "priority": "context",
+      "disclosure": "default"
+    }
+  ],
+  "actions": []
+}

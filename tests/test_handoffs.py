@@ -304,3 +304,46 @@ def _get(record: dict[str, Any], dotted: str) -> Any:
             return None
         current = current.get(part)
     return current
+
+
+def test_saved_seed_web_update_preserves_campaign_and_source_ownership(minimal_profile, monkeypatch):
+    from web import service as web_service
+
+    service = _FakeService()
+    profile_name = minimal_profile["name"]
+    monkeypatch.setattr(handoffs.MemoryService, "for_profile", lambda _profile: service)
+    monkeypatch.setattr(web_service, "_load_context", lambda name: web_service.ProfileContext(name, minimal_profile, service))
+    monkeypatch.setattr(web_service, "_related_records", lambda *_: [])
+    source = {
+        "record_id": "source",
+        "domain": profile_name,
+        "object_type": "experiment_result",
+        "title": "Source",
+        "metadata": {"experiment_id": "source", "root_run_family_id": "family-1", "research_direction": "direction"},
+    }
+    other = {**source, "record_id": "other"}
+    service.document_store.upsert(source)
+    service.document_store.upsert(other)
+    fields = {
+        "campaign_id": "original-campaign", "campaign_title": "Original campaign",
+        "campaign_variant_id": "variant-3", "campaign_variant_title": "Third variant",
+        "campaign_variant_index": 3, "campaign_size": 8,
+    }
+    existing = handoffs.save_proposal_seed(minimal_profile, source, {
+        "title": "Campaign seed", "proposal_template": {"name": "Old"}, **fields,
+    })
+    edit = {"record_id": existing["record_id"], "title": "Edited seed", "proposal_template": {"name": "New"}}
+    web_service.create_proposal_seed(profile_name, "source", edit)
+    persisted = service.document_store.get(existing["record_id"])
+    for key, value in fields.items():
+        assert persisted["metadata"][key] == persisted["content"][key] == value
+    assert persisted["title"] == "Edited seed"
+    assert persisted["content"]["proposal_template"]["name"] == "New"
+    assert persisted["metadata"]["root_run_family_id"] == "family-1"
+
+    import pytest
+    with pytest.raises(ValueError, match="does not belong"):
+        web_service.create_proposal_seed(profile_name, "other", edit)
+    with pytest.raises(ValueError, match="does not belong"):
+        web_service.create_run_handoff(profile_name, "source", {**edit, "launch_direction": "Wrong type"})
+    assert service.document_store.get(existing["record_id"]) == persisted

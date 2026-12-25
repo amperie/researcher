@@ -20,4 +20,5 @@ def configure_output():
 
 
 def worker_env(env=None):
-    return {**(os.environ if env is None else env), "PYTHONIOENCODING": "utf-8:backslashreplace"}
+    from researcher.events import environment
+    return {**(os.environ if env is None else env), "PYTHONIOENCODING": "utf-8:backslashreplace", **environment()}

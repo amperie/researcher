@@ -1,0 +1,11 @@
+name: domain_fixture
+llm: {}
+prompts: {}
+experiment_adapter:
+  manifest: provider.json
+pipeline:
+  steps: [execute_experiment, store_results]
+evaluation:
+  primary_metric: score
+  metrics:
+    score: {objective: maximize, unit: ratio}

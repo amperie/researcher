@@ -472,3 +472,7 @@ After every stage run two bug sweeps: A static/contract/architecture review of d
 - Routine AI extension authored from public docs/template only, with strict validated contracts and no framework/source hacks. New component proposal required for a real grammar change.
 - All prior and new contract/unit/integration/browser tests pass, accessibility checks and two independent visual/task critiques recorded, critical/high issues fixed. Real unavailable integrations explicitly NOT VERIFIED.
 - Clear docs, actual commands, examples, versioning, compatibility guarantees, limitations, opt-in rollout and rollback. No UI compiler or feature declared implemented merely because this design document exists.
+
+### Inspecting a loop
+
+Workflow begins with a horizontally scrollable row of stage cards for the selected loop. Use the recorded stage names and the provider's declared timeline when available. Each recorded card selects its own snapshot and opens its evidence. Present captured prompts, outputs and decisions under their own labels, with the complete stage record available for inspection. Stages without recorded evidence remain visibly distinct. Preserve the run, loop and Workflow view when opening evidence. The host owns rendering, navigation and keyboard-accessible controls across providers.

@@ -41,25 +41,9 @@ function showOrigin(r){
  const source=r.coverage==='journal'?'Campaign journal':({Campaign:'Research trace',Research:'Research trace',Archive:'Archive',Plan:'Planning archive',Study:'Study',Execution:'Execution queue',Trial:'Research trace'}[r.kind]||r.record?.source||r.kind)
  $('origin').innerHTML=coverageBadge(r)+'<span>Source · '+esc(source)+'</span>'
 }
-const glyphs={
- Campaign:'M5 4v12m0-6h5l5-6m-5 6 5 6',
- Execution:'M3 10a7 7 0 0 1 12-5l2 2m0-5v5h-5M17 10a7 7 0 0 1-12 5l-2-2m0 5v-5h5',
- Trial:'M7 2h6M8 2v6L3 17q0 1 1 1h12q1 0 1-1L12 8V2M6 12h8',
- Study:'M10 2l4 3-5 7-4-3zM12 8q8 4 1 10M3 18h14M3 14h6',
- Plan:'M10 3L6 9l-3 7m3-7 2 7m2-13 4 6-2 7m2-7 3 7',
- Archive:'M10 10c3-3 6 3 1 4C4 16 3 5 10 5c10 0 10 14 0 13C-1 17 0 2 10 2',
- Record:'M3 9l5-6 9 2-2 8-8 4'
-}
-const dots={
- Campaign:[[5,4],[5,16],[15,4],[15,16]],
- Plan:[[10,3],[6,9],[14,9],[3,16],[8,16],[12,16],[17,16]],
- Record:[[3,9],[8,3],[17,5],[15,13],[7,17]]
-}
 function objectIcon(kind){
- if(kind==='Campaign')return '<svg class="objectIcon" aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="'+glyphs.Campaign+'"/>'+dots.Campaign.map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="2"/>').join('')+'</svg>'
- if(!Object.hasOwn(glyphs,kind))kind='Record'
- const points=(dots[kind]||[]).map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="1.8"/>').join('')
- return '<svg class="objectIcon" aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="currentColor"><path d="'+glyphs[kind]+'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'+points+'</svg>'
+ if(!['Campaign','Execution','Trial','Study','Plan','Archive','Record'].includes(kind))kind='Record'
+ return '<svg class="objectIcon" aria-hidden="true" width="16" height="16" viewBox="0 0 20 20"><use href="/static/run-icons.svg#'+kind+'"/></svg>'
 }
 const runIcon=r=>objectIcon(tree.groups.has(r.id)||r.kind==='Research'?'Campaign':r.kind)
 const navKey='researcher.navigation.v1'
@@ -225,7 +209,7 @@ async function load(refresh=false){
    if(rev!==revision)return
    warnings[k]=data.alerts||[]
    sources[k]=data.runs.map(r=>k==='workspace'?r:k==='archive'?{...r,kind:'Archive',status:'recorded'}:
-     {id:'record-'+r.profile_name+'-'+r.record_id,title:(r.proposal_name==="pipeline run"?"":r.proposal_name)||r.title||r.research_direction||r.experiment_id||r.record_id,profile:r.profile_name,last:r.created_at,status:r.source==='pipeline_memory'?'recorded':'succeeded',kind:'Record',record:r})
+     {id:'record-'+r.profile_name+'-'+r.record_id,title:(r.proposal_name==="pipeline run"?"":r.proposal_name)||r.title||r.research_direction||r.experiment_id||r.record_id,profile:r.profile_name,last:r.created_at,status:r.read_only||r.source==='pipeline_memory'?'recorded':'succeeded',kind:'Record',record:r})
   }catch(e){if(rev===revision)warnings[k]=[label(k)+' unavailable. Other sources remain accessible.']}
   finally{if(rev===revision){loading--;merge()}}
  }))
@@ -334,7 +318,7 @@ function render(){
  const steps=current(),j=run.job
  $('heading').textContent=headingText(run.title);showOrigin(active)
  $('subtitle').innerHTML=(headingText(run.title)!==friendly(run.title)?'<details><summary>Full direction</summary>'+esc(run.title)+'</details>':'')+
-   '<div class="byline">'+pill(j?.state||active.status)+'<span>'+esc(run.profile)+'</span><span>'+date(j?new Date(j.updated*1000).toISOString():active.last)+'</span>'+(j?'<span>'+esc(j.request.request_id)+'</span>':'')+'</div>'
+   '<div class="byline">'+pill(j?.dependency_status==='blocked'?'blocked':j?.state||active.status)+'<span>'+esc(run.profile)+'</span><span>'+date(j?new Date(j.updated*1000).toISOString():active.last)+'</span>'+(j?'<span>'+esc(j.request.request_id)+'</span>':'')+'</div>'
  relationships()
  const executed=steps.filter(s=>!['pending','running','queued','cancelling','failed','blocked','partial','cancelled'].includes(s.status)).length
  const all=steps.filter(s=>s.metrics&&Object.keys(s.metrics).length)
@@ -523,7 +507,14 @@ function stepView(){
  if(node){const rect=node.getBoundingClientRect(),box=$('flow').getBoundingClientRect();if(rect.bottom>box.bottom||rect.top<box.top)$('flow').scrollTop+=rect.top-box.top-24}
  const trial=tree.groups.get(active.id)?.some(r=>r.kind==='Trial'&&r.loop===loop&&r.step===index)
  $('stepHeader').innerHTML='<div class="line"><span class="eyebrow">Event '+(pos+1)+' of '+rows.length+'</span><span><button id="prev" aria-label="Previous event" '+(pos?'':'disabled')+'>←</button> <button id="next" aria-label="Next event" '+(pos+1<rows.length?'':'disabled')+'>→</button></span></div><h2>'+(trial?objectIcon('Trial'):'')+esc(cut(s.title,150))+'</h2><div class="byline">'+pill(s.status||(s.groups?.Errors?.length?'failed':'recorded'))+'<span>'+esc(s.source)+'</span>'+(s.date?'<span>'+date(s.date)+'</span>':'')+'</div>'
- $('prev').onclick=()=>visit(rows[pos-1].l,rows[pos-1].i);$('next').onclick=()=>visit(rows[pos+1].l,rows[pos+1].i)
+ for(const [id,offset,other] of [['prev',-1,'next'],['next',1,'prev']]){
+   $(id).onclick=e=>{
+     visit(rows[pos+offset].l,rows[pos+offset].i)
+     // visit() rebuilds the header. Keep keyboard focus on the replacement
+     // navigation control, or the remaining enabled control at an endpoint.
+     if(!e.detail)($(id).disabled?$(other):$(id)).focus({preventScroll:true})
+   }
+ }
  $('tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===view))
  q('[data-view=files]').textContent='Artifacts ('+artifacts(s).length+')'
  detail(s)
@@ -557,7 +548,13 @@ function drawTrend(){
   return '<button data-jump="'+s.i+'" aria-current="'+(s.i===index)+'"><small>'+esc(s.title.replace('Verify ',''))+'</small><b>'+score+'</b><span class="meter"><i style="width:'+width+'"></i></span></button>'
  }).join('')
  $('series').onchange=drawTrend
- $('points').onclick=e=>{const b=e.target.closest('[data-jump]');if(b)go(+b.dataset.jump)}
+ $('points').onclick=e=>{
+   const b=e.target.closest('[data-jump]')
+   if(!b)return
+   const point=b.dataset.jump
+   go(+point)
+   if(!e.detail)$('points').querySelector('[data-jump="'+CSS.escape(point)+'"]')?.focus({preventScroll:true})
+ }
 }
 function progress(s){
  const lines=s.output?.progress_log||[]

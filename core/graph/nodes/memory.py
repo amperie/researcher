@@ -1,6 +1,8 @@
 """Helpers for incremental memory persistence from graph nodes."""
 from __future__ import annotations
 
+from core.graph.metrics import failed_evidence
+from core.result_identity import scoped_result_key, result_scope
 from core.memory import MemoryService, build_core_memory_records, dedupe_memory_records
 from core.plugins.loader import adapter_has, load_adapter
 from core.utils.logger import get_logger
@@ -15,6 +17,24 @@ def build_memory_records_for_state(profile: dict, state: dict) -> list[dict]:
         profile.get("name"),
         sorted(state.keys()),
     )
+    if "experiment_results" in state:
+        state = {**state, "experiment_results": [r for r in (state.get("experiment_results") or []) if not failed_evidence(r)]}
+    scope = result_scope(state)
+    if scope and "store_results" in ((profile.get("pipeline") or {}).get("steps") or []):
+        # A configured canonical-result stage owns the final result. Earlier
+        # stage checkpoints contain provisional outputs, not settled evidence.
+        # Failed/conflicting candidate results must never replace accepted memory.
+        origin = scope["checkpoint_origin_run_id"]
+        valid = []
+        for result in state.get("experiment_results") or []:
+            key = scoped_result_key(str(profile.get("name") or ""), origin,
+                                    str(result.get("experiment_id") or result.get("proposal_name") or "unknown"))
+            if result.get("canonical_persistence") == "completed" and result.get("canonical_record_id") == key:
+                valid.append(result)
+        state = {**state, "experiment_results": valid}
+    elif scope:
+        state = {**state, "experiment_results": [r for r in state.get("experiment_results") or []
+                 if r.get("canonical_persistence") != "rejected"]}
     if profile.get("scientific_research"):
         # Preserve incomplete attempts in Mongo scientific ledger, never index
         # them as reliable experiment evidence in semantic memory / Neo4j.

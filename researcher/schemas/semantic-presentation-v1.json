@@ -1,0 +1,1728 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Researcher semantic presentation declaration v1",
+  "description": "Independent, read-only semantic declaration; runtime validation also enforces bounded UTF-8 JSON, reference integrity, units, metric semantics and compatible intent/model/action.",
+  "type": "object",
+  "properties": {
+    "api": {
+      "const": "researcher.presentation/1"
+    },
+    "resource": {
+      "$ref": "#/$defs/resource"
+    },
+    "view": {
+      "enum": [
+        "overview",
+        "workflow",
+        "evidence",
+        "diagnostics"
+      ]
+    },
+    "title": {
+      "$ref": "#/$defs/label"
+    },
+    "state": {
+      "enum": [
+        "ready",
+        "partial",
+        "stale",
+        "unavailable",
+        "error",
+        "empty",
+        "loading"
+      ]
+    },
+    "state_reason": {
+      "$ref": "#/$defs/text"
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/model"
+      },
+      "minItems": 0,
+      "maxItems": 100
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/section"
+      },
+      "minItems": 0,
+      "maxItems": 100
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/action"
+      },
+      "minItems": 0,
+      "maxItems": 40
+    },
+    "extensions": {
+      "type": "object",
+      "maxProperties": 20,
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 120,
+        "pattern": "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+$"
+      },
+      "additionalProperties": {}
+    }
+  },
+  "required": [
+    "api",
+    "resource",
+    "view",
+    "title",
+    "state",
+    "models",
+    "sections",
+    "actions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "maxLength": 160,
+      "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:~-]+$"
+    },
+    "handle": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.-]+$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "\\S"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "\\S"
+    },
+    "number": {
+      "type": "number",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "nullable_number": {
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "unit": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "lifecycle": {
+      "enum": [
+        "queued",
+        "running",
+        "cancelling",
+        "completed",
+        "succeeded",
+        "failed",
+        "blocked",
+        "stopped",
+        "cancelled",
+        "pending",
+        "recorded",
+        "partial",
+        "unknown",
+        "unavailable",
+        "online",
+        "offline",
+        "stale",
+        "ready",
+        "empty",
+        "loading",
+        "error",
+        "verified",
+        "proposed",
+        "reviewed",
+        "indeterminate"
+      ]
+    },
+    "resource": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "campaign",
+            "run",
+            "trial",
+            "study",
+            "execution",
+            "archive",
+            "record",
+            "stage",
+            "plan",
+            "artifact",
+            "system",
+            "device",
+            "collection"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "format": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "decimal",
+            "integer",
+            "fraction",
+            "percent",
+            "count"
+          ]
+        },
+        "precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "objective_kind": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "maximize",
+            "minimize",
+            "target",
+            "unknown"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/number"
+        },
+        "target_range": {
+          "type": "object",
+          "properties": {
+            "min": {
+              "$ref": "#/$defs/number"
+            },
+            "max": {
+              "$ref": "#/$defs/number"
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        "reason": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "comparison": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "comparable",
+            "unknown",
+            "incomparable"
+          ]
+        },
+        "protocol_id": {
+          "$ref": "#/$defs/id"
+        },
+        "scope": {
+          "$ref": "#/$defs/text"
+        },
+        "sample_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "reason": {
+          "$ref": "#/$defs/text"
+        },
+        "aggregation": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "baseline": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "value": {
+          "$ref": "#/$defs/nullable_number"
+        },
+        "missing_reason": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "interval": {
+      "type": "object",
+      "properties": {
+        "lower": {
+          "$ref": "#/$defs/number"
+        },
+        "upper": {
+          "$ref": "#/$defs/number"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "method": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "lower",
+        "upper",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/id"
+      },
+      "minItems": 0,
+      "maxItems": 40
+    },
+    "evidence_item": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "kind": {
+          "$ref": "#/$defs/id"
+        },
+        "handle": {
+          "$ref": "#/$defs/handle"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "unknown",
+            "unavailable",
+            "expired",
+            "pending"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/text"
+        },
+        "revision": {
+          "$ref": "#/$defs/id"
+        },
+        "reason": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "ref",
+        "label",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "resource_item": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "kind": {
+          "enum": [
+            "campaign",
+            "run",
+            "trial",
+            "study",
+            "execution",
+            "archive",
+            "record",
+            "stage",
+            "plan",
+            "artifact",
+            "system",
+            "device",
+            "collection"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/lifecycle"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "revision": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "ref",
+        "label",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "column": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "objective": {
+          "$ref": "#/$defs/objective_kind"
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "unit",
+        "format",
+        "objective"
+      ],
+      "additionalProperties": false
+    },
+    "cell": {
+      "type": "object",
+      "properties": {
+        "column_id": {
+          "$ref": "#/$defs/id"
+        },
+        "value": {
+          "$ref": "#/$defs/nullable_number"
+        },
+        "missing_reason": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "column_id",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "comparison_row": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cell"
+          },
+          "minItems": 1,
+          "maxItems": 30
+        },
+        "status": {
+          "$ref": "#/$defs/lifecycle"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "axis": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "time",
+            "numeric",
+            "ordinal",
+            "category"
+          ]
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        }
+      },
+      "required": [
+        "kind",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "point": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "\\S"
+            }
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/nullable_number"
+        },
+        "missing_reason": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "x",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "series_item": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/point"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "reference": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "points"
+      ],
+      "additionalProperties": false
+    },
+    "node": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "kind": {
+          "$ref": "#/$defs/id"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "edge": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "source": {
+          "$ref": "#/$defs/id"
+        },
+        "target": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "target",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "axis_item": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "status": {
+          "$ref": "#/$defs/lifecycle"
+        },
+        "observed": {
+          "type": "boolean"
+        },
+        "time": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        },
+        "detail": {
+          "$ref": "#/$defs/text"
+        },
+        "ref": {
+          "$ref": "#/$defs/id"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "loop": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "status",
+        "observed"
+      ],
+      "additionalProperties": false
+    },
+    "field_option": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "form_field": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "kind": {
+          "enum": [
+            "text",
+            "textarea",
+            "integer",
+            "number",
+            "boolean",
+            "select",
+            "json"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "value": {},
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field_option"
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "advanced": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "diagnostic_item": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "value": {},
+        "ref": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "action": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "open_artifact",
+            "download_artifact",
+            "open_resource",
+            "open_record",
+            "copy_link",
+            "refresh",
+            "ask_archive",
+            "save_handoff",
+            "save_proposal_seed",
+            "scan_orphans",
+            "delete_orphans",
+            "copy_prompt",
+            "copy_command"
+          ]
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "resource_ref": {
+          "$ref": "#/$defs/id"
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "disabled"
+          ]
+        },
+        "disabled_reason": {
+          "$ref": "#/$defs/text"
+        },
+        "confirmation": {
+          "type": "boolean"
+        },
+        "input_ref": {
+          "$ref": "#/$defs/id"
+        },
+        "target_ref": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "resource_ref",
+        "availability"
+      ],
+      "additionalProperties": false
+    },
+    "objective": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "objective"
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "context": {
+          "$ref": "#/$defs/text"
+        },
+        "success_criteria": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "finding"
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "observed",
+            "supported",
+            "contradicted",
+            "inconclusive",
+            "verified",
+            "unknown"
+          ]
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "authorship": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "text",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "metric_comparison": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "metric_comparison"
+        },
+        "metric_id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "objective": {
+          "$ref": "#/$defs/objective_kind"
+        },
+        "value": {
+          "$ref": "#/$defs/nullable_number"
+        },
+        "missing_reason": {
+          "$ref": "#/$defs/text"
+        },
+        "baseline": {
+          "$ref": "#/$defs/baseline"
+        },
+        "comparison": {
+          "$ref": "#/$defs/comparison"
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "interval": {
+          "$ref": "#/$defs/interval"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "metric_id",
+        "label",
+        "unit",
+        "format",
+        "objective",
+        "value",
+        "comparison"
+      ],
+      "additionalProperties": false
+    },
+    "comparison_table": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "comparison_table"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/column"
+          },
+          "minItems": 1,
+          "maxItems": 30
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/comparison_row"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "comparison": {
+          "$ref": "#/$defs/comparison"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "columns",
+        "rows",
+        "comparison"
+      ],
+      "additionalProperties": false
+    },
+    "series": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "series"
+        },
+        "metric_id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "axis": {
+          "$ref": "#/$defs/axis"
+        },
+        "comparison": {
+          "$ref": "#/$defs/comparison"
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/series_item"
+          },
+          "minItems": 1,
+          "maxItems": 24
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "metric_id",
+        "label",
+        "unit",
+        "format",
+        "axis",
+        "comparison",
+        "series"
+      ],
+      "additionalProperties": false
+    },
+    "graph": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "graph"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge"
+          },
+          "minItems": 0,
+          "maxItems": 400
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "nodes",
+        "edges"
+      ],
+      "additionalProperties": false
+    },
+    "matrix": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "matrix"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/axis_item"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/axis_item"
+          },
+          "minItems": 1,
+          "maxItems": 30
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/nullable_number"
+            },
+            "minItems": 1,
+            "maxItems": 30
+          },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "missing_reason": {
+          "$ref": "#/$defs/text"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "rows",
+        "columns",
+        "values",
+        "unit"
+      ],
+      "additionalProperties": false
+    },
+    "timeline": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "timeline"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/event"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "progress"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "blocked",
+            "cancelled",
+            "partial",
+            "indeterminate",
+            "unknown",
+            "unavailable",
+            "stale"
+          ]
+        },
+        "completed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "reason": {
+          "$ref": "#/$defs/text"
+        },
+        "updated_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "status": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "status"
+        },
+        "status": {
+          "$ref": "#/$defs/lifecycle"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "reason": {
+          "$ref": "#/$defs/text"
+        },
+        "updated_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "status",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "hypothesis": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "hypothesis"
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "observed",
+            "supported",
+            "contradicted",
+            "inconclusive",
+            "verified",
+            "unknown"
+          ]
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "authorship": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "text",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "decision": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "decision"
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "recorded",
+            "approved",
+            "rejected",
+            "executed",
+            "unknown"
+          ]
+        },
+        "rationale": {
+          "$ref": "#/$defs/text"
+        },
+        "next_step": {
+          "$ref": "#/$defs/text"
+        },
+        "authority": {
+          "$ref": "#/$defs/text"
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "text",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_list": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "evidence_list"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_item"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "artifact_list": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "artifact_list"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_item"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "resource_list": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "resource_list"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/resource_item"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "intervention": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "intervention"
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "status": {
+          "enum": [
+            "required",
+            "recommended",
+            "unavailable",
+            "resolved",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/text"
+        },
+        "action_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 0,
+          "maxItems": 40
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/evidence_refs"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "text",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "form": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "form"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/form_field"
+          },
+          "minItems": 1,
+          "maxItems": 50
+        },
+        "action_ref": {
+          "$ref": "#/$defs/id"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "fields",
+        "action_ref"
+      ],
+      "additionalProperties": false
+    },
+    "diagnostics": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "diagnostics"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic_item"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "model": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/objective"
+        },
+        {
+          "$ref": "#/$defs/finding"
+        },
+        {
+          "$ref": "#/$defs/metric_comparison"
+        },
+        {
+          "$ref": "#/$defs/comparison_table"
+        },
+        {
+          "$ref": "#/$defs/series"
+        },
+        {
+          "$ref": "#/$defs/graph"
+        },
+        {
+          "$ref": "#/$defs/matrix"
+        },
+        {
+          "$ref": "#/$defs/timeline"
+        },
+        {
+          "$ref": "#/$defs/progress"
+        },
+        {
+          "$ref": "#/$defs/status"
+        },
+        {
+          "$ref": "#/$defs/hypothesis"
+        },
+        {
+          "$ref": "#/$defs/decision"
+        },
+        {
+          "$ref": "#/$defs/evidence_list"
+        },
+        {
+          "$ref": "#/$defs/artifact_list"
+        },
+        {
+          "$ref": "#/$defs/resource_list"
+        },
+        {
+          "$ref": "#/$defs/intervention"
+        },
+        {
+          "$ref": "#/$defs/form"
+        },
+        {
+          "$ref": "#/$defs/diagnostics"
+        }
+      ]
+    },
+    "section": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "intent": {
+          "enum": [
+            "understand_objective",
+            "understand_finding",
+            "compare_outcomes",
+            "compare_trials",
+            "observe_trend",
+            "explore_relationships",
+            "explore_matrix",
+            "track_workflow",
+            "monitor_progress",
+            "monitor_health",
+            "evaluate_hypothesis",
+            "understand_decision",
+            "inspect_evidence",
+            "inspect_artifacts",
+            "browse_resources",
+            "resolve_intervention",
+            "configure",
+            "inspect_diagnostics"
+          ]
+        },
+        "model_ref": {
+          "$ref": "#/$defs/id"
+        },
+        "priority": {
+          "enum": [
+            "primary",
+            "context",
+            "advanced",
+            "diagnostic"
+          ]
+        },
+        "disclosure": {
+          "enum": [
+            "default",
+            "on_demand"
+          ]
+        },
+        "options": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "auto",
+                "table",
+                "list",
+                "graph",
+                "line",
+                "matrix"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "intent",
+        "model_ref",
+        "priority",
+        "disclosure"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

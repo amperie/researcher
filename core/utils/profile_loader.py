@@ -22,6 +22,15 @@ _PROFILES_DIR = Path("configs/profiles")
 _REQUIRED_KEYS = {"name", "pipeline", "llm", "prompts"}
 
 
+def _resolve_extension_paths(profile, root):
+    pipeline = profile.get("pipeline")
+    extensions = pipeline.get("extensions") if isinstance(pipeline, dict) else None
+    if isinstance(extensions, dict):
+        for extension in extensions.values():
+            if isinstance(extension, dict) and isinstance(extension.get("manifest"), str):
+                extension["manifest"] = str((root / extension["manifest"]).resolve())
+
+
 def load_profile(name: str) -> dict:
     """Load a research profile by name.
 
@@ -54,6 +63,7 @@ def load_profile(name: str) -> dict:
         if profile.get("name") != name or not _REQUIRED_KEYS.issubset(profile):
             raise ValueError("Invalid provider profile")
         profile["experiment_adapter"] = {"manifest":str(Path(manifest).resolve())}
+        _resolve_extension_paths(profile, Path(manifest).resolve().parent)
         return profile
     if not path.exists():
         raise FileNotFoundError(
@@ -67,6 +77,7 @@ def load_profile(name: str) -> dict:
     adapter = profile.get("experiment_adapter")
     if isinstance(adapter, dict):
         adapter["manifest"] = str((path.parent / adapter["manifest"]).resolve())
+    _resolve_extension_paths(profile, path.parent)
     if "context" in profile:
         from core.llm.context import build_context
         profile["_role_context"] = build_context(profile["context"], path)

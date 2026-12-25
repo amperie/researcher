@@ -5,7 +5,7 @@ import time
 
 from core.graph.state import ResearchState
 from core.plugins.loader import adapter_has, load_adapter
-from core.plugins.job_runner import TERMINAL_STATUSES
+from researcher.execution.lifecycle import JobObservation
 from core.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -47,7 +47,7 @@ def check_experiment_jobs_node(state: ResearchState, profile: dict) -> dict:
         normalized = _normalize_delta(delta, merged_state)
         merged_state = {**merged_state, **normalized}
         jobs = list(merged_state.get("experiment_jobs") or [])
-        active_jobs = [job for job in jobs if job.get("status") not in TERMINAL_STATUSES]
+        active_jobs = [job for job in jobs if not JobObservation.from_record(job, status_key="status").state.terminal]
         log.info(
             "check_experiment_jobs_node | Iteration %d complete - jobs=%d active=%d results=%d",
             iteration,

@@ -18,6 +18,7 @@ from configs.config import dev_path, get_config
 from core.maintenance.dev_cleanup import run_periodic_dev_cleanup
 from core.utils.logger import setup_logging, get_logger
 from core.utils import fmt_value
+from core.graph import checkpoints
 
 setup_logging()
 log = get_logger(__name__)
@@ -80,12 +81,13 @@ def _run_once(step_name: str, args: argparse.Namespace) -> None:
     else:
         print("[run_node] Starting with empty state")
 
+    profile = _load_profile(args.profile, state)
+    if args.state_file:
+        checkpoints.verify(state, str(profile.get("name") or "default"), Path(args.state_file))
     if args.direction:
         state["research_direction"] = args.direction
     if args.profile:
         state["profile_name"] = args.profile
-
-    profile = _load_profile(args.profile, state)
 
     node_fn = STEP_REGISTRY[step_name]
     present = [k for k, v in state.items() if v not in (None, [], {}, "")]
@@ -131,9 +133,11 @@ def _run_once(step_name: str, args: argparse.Namespace) -> None:
         except Exception:
             log.debug("run_node | Skipping non-serialisable key %r", k)
 
-    out_path = Path(args.out) if args.out else _default_state_path(str(profile.get("name") or "default"), step_name)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    FileStore.snapshot(out_path, serialisable)
+    serialisable.update(checkpoints.begin(state))
+    if args.out:
+        out_path = checkpoints.write_explicit(Path(args.out), step_name, str(profile.get("name") or "default"), serialisable)
+    else:
+        out_path = checkpoints.write(dev_path("state", str(profile.get("name") or "default")), step_name, serialisable)
     print(f"[run_node] State saved → {out_path}\n")
 
 

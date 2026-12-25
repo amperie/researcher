@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Researcher v1 profile extension stage declaration",
+  "type": "object",
+  "required": [
+    "api",
+    "manifest",
+    "method",
+    "outputs"
+  ],
+  "properties": {
+    "api": {
+      "const": "researcher/stage/1"
+    },
+    "manifest": {
+      "type": "string",
+      "minLength": 1
+    },
+    "method": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reads": {
+      "$ref": "#/$defs/names"
+    },
+    "outputs": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/names"
+        },
+        {
+          "minItems": 1
+        }
+      ]
+    },
+    "optional_outputs": {
+      "$ref": "#/$defs/names"
+    },
+    "after": {
+      "$ref": "#/$defs/names"
+    },
+    "consumes": {
+      "$ref": "#/$defs/names"
+    },
+    "config": {
+      "type": "object"
+    },
+    "output_types": {
+      "type": "object",
+      "additionalProperties": {
+        "enum": [
+          "object",
+          "array",
+          "string",
+          "integer",
+          "number",
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "transition": {
+      "type": "object",
+      "required": [
+        "on",
+        "when_true",
+        "when_false"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "when_true": {
+          "$ref": "#/$defs/target"
+        },
+        "when_false": {
+          "$ref": "#/$defs/target"
+        }
+      }
+    },
+    "retry": {
+      "type": "object",
+      "required": [
+        "max_attempts",
+        "on"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "max_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "on": {
+          "const": "explicit_no_effect"
+        }
+      }
+    },
+    "timeout": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Per invocation seconds; must not exceed provider manifest timeout"
+    },
+    "evidence": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "kind",
+          "description"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "metric",
+              "artifact",
+              "summary",
+              "data"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1
+          },
+          "objective": {
+            "enum": [
+              "maximize",
+              "minimize"
+            ]
+          }
+        },
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "metric"
+            }
+          }
+        },
+        "else": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "unit"
+                ]
+              },
+              {
+                "required": [
+                  "objective"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "names": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      }
+    },
+    "target": {
+      "type": "string",
+      "pattern": "^(?:\\$next|\\$end|[a-z][a-z0-9_]*)$"
+    }
+  },
+  "additionalProperties": false
+}

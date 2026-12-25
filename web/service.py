@@ -121,6 +121,26 @@ def list_run_summaries(*, profile_name: str | None = None, limit: int = 100) -> 
     return runs[:limit]
 
 
+def saved_record_listing(profile, count):
+    from navigator.archive import identity
+    from core import historical
+    from core.results import HistoryUnavailable
+    rows = list_run_summaries(profile_name=profile, limit=count)
+    known = {(row["profile_name"], row["record_id"]) for row in rows}
+    alerts = []
+    try:
+        rows.extend(row for row in historical.rows(profile, count)
+                    if (row["profile_name"], row["stored_id"]) not in known)
+    except HistoryUnavailable:
+        alerts.append("Historical database discovery was incomplete. Check the database connection and read permissions.")
+    rows.sort(key=lambda row: row.get("created_at") or "", reverse=True)
+    rows = rows[:count]
+    for row in rows:
+        if row.get("root_run_family_id") and row.get("profile_name"):
+            row["family_key"] = identity(row["profile_name"], row["root_run_family_id"])
+    return {"runs": rows, "alerts": alerts}
+
+
 def _unassigned(limit, record_id=None):
     """Read only ownerless historical runs from one explicitly configured collection."""
     source = os.getenv("RESEARCHER_UNASSIGNED_SOURCE")
@@ -236,6 +256,25 @@ def delete_orphans(*, profile_name: str | None = None) -> dict[str, Any]:
     return delete_profile_orphans(_load_profiles(profile_name))
 
 
+def _existing_saved_edit(ctx: ProfileContext, source: dict[str, Any], payload: dict[str, Any], kind: str) -> dict[str, Any] | None:
+    """Never retarget an existing record ID through a saved editor.
+
+    An explicit new ID remains supported by the existing REST contract. When
+    present in storage, it must be the expected typed child of this exact run.
+    """
+    key = str(payload.get("record_id") or "").strip()
+    if not key:
+        return None
+    existing = ctx.memory_service.document_store.get(key)
+    if existing is None:
+        return None
+    owner = (existing.get("metadata") or {}).get("source_experiment_record_id") or (existing.get("content") or {}).get("source_experiment_record_id")
+    if (existing.get("record_id") != key or existing.get("domain") != ctx.name
+            or existing.get("object_type") != kind or owner != source.get("record_id")):
+        raise ValueError("Saved item does not belong to the selected profile and source run")
+    return existing
+
+
 def create_run_handoff(profile_name: str, record_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     ctx = _load_context(profile_name)
     record = ctx.memory_service.document_store.get(record_id)
@@ -246,6 +285,7 @@ def create_run_handoff(profile_name: str, record_id: str, payload: dict[str, Any
     if not record:
         raise KeyError(f"Run record not found: profile={profile_name} record_id={record_id}")
 
+    _existing_saved_edit(ctx, record, payload, "run_handoff")
     saved = save_run_handoff(ctx.profile, record, payload)
     saved_records = list_run_handoffs(ctx.profile, source_experiment_record_id=str(record.get("record_id") or ""), limit=20)
     saved_summaries = [handoff_record_to_summary(profile_name, item) for item in saved_records]
@@ -266,7 +306,8 @@ def create_proposal_seed(profile_name: str, record_id: str, payload: dict[str, A
         raise KeyError(f"Run record not found: profile={profile_name} record_id={record_id}")
 
     related_records = _related_records(ctx, record)
-    saved = save_proposal_seed(ctx.profile, record, payload)
+    existing = _existing_saved_edit(ctx, record, payload, "proposal_seed")
+    saved = save_proposal_seed(ctx.profile, record, payload, existing_record=existing)
     saved_records = list_proposal_seeds(ctx.profile, source_experiment_record_id=str(record.get("record_id") or ""), limit=20)
     saved_summaries = [proposal_seed_record_to_summary(profile_name, item) for item in saved_records]
     draft = build_proposal_seed_draft(profile_name, record, related_records, _run_text_panels(record, related_records))
@@ -281,6 +322,19 @@ def create_proposal_seed(profile_name: str, record_id: str, payload: dict[str, A
 
 
 def get_run_bundle(profile_name: str, record_id: str) -> dict[str, Any]:
+    import re
+    if re.fullmatch(r"mongo-[a-f0-9]{24}-[os][A-Za-z0-9_-]*", record_id):
+        from core import historical
+        from core.graph.history import safe
+        doc, memory, related = historical.get(profile_name, record_id, include_evidence=True)
+        related = safe(related)
+        record = doc if memory else _synthetic_memory_record_from_result({"name": profile_name}, doc)
+        record = safe({**record, "stored_record_id": record.get("record_id"),
+                       "record_id": record_id, "read_only": True})
+        return {"profile_name": profile_name,
+                "run": {"record": record, "summary": {"record_id": record_id},
+                        "text_panels": _run_text_panels(record, related)},
+                "backend": {"mongo": {"memory_record": record, "related_records": related, "artifacts": []}}}
     if profile_name == "Unassigned":
         rows = _unassigned(1, record_id)
         if not rows:
@@ -477,7 +531,7 @@ def _build_initial_state_for_web(
     continue_loop: bool,
     extra_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    from main import build_initial_state
+    from core.application import build_initial_state
 
     return build_initial_state(
         profile_name,
@@ -496,7 +550,7 @@ def _run_pipeline_graph_for_web(
     start_node: str,
     print_results: bool = False,
 ) -> dict[str, Any]:
-    from main import run_pipeline_graph
+    from core.application import run_pipeline_graph
 
     return run_pipeline_graph(
         profile_name,
@@ -537,7 +591,7 @@ def _raw_result_summaries(profile: dict[str, Any], *, limit: int, seen_ids: set[
     primary_metric_name = _primary_metric_name(profile, {})
     for doc in docs:
         experiment_id = str(doc.get("experiment_id") or "")
-        record_id = experiment_id or str(doc.get("proposal_name") or "")
+        record_id = str(doc.get("record_id") or experiment_id or doc.get("proposal_name") or "")
         if not record_id or record_id in seen_ids:
             continue
         metrics = dict(doc.get("metrics") or {})
@@ -582,16 +636,17 @@ def _synthetic_memory_record_from_result(profile: dict[str, Any], doc: dict[str,
     proposal_analysis = dict((evaluation_summary.get("per_proposal_analysis") or {}).get(proposal_name) or {})
     artifact_refs = list(((doc.get("model") or {}).get("stored_figure_artifacts") or []))
     return {
-        "record_id": experiment_id or proposal_name,
+        "record_id": str(doc.get("record_id") or experiment_id or proposal_name),
         "domain": str(profile.get("name") or ""),
         "kind": "prior_experiment",
         "object_type": "experiment_result",
-        "object_key": experiment_id or proposal_name,
+        "object_key": str(doc.get("record_id") or experiment_id or proposal_name),
         "object_role": "result",
         "schema_version": "1",
         "title": proposal_name,
         "summary": str(proposal_analysis.get("assessment") or ""),
         "content": {
+            **{k: doc[k] for k in ("checkpoint_run_id", "checkpoint_origin_run_id", "tracking_projection", "reproducibility", "framework_reproducibility") if k in doc},
             "experiment_id": experiment_id,
             "proposal_name": proposal_name,
             "metrics": metrics,
@@ -604,6 +659,7 @@ def _synthetic_memory_record_from_result(profile: dict[str, Any], doc: dict[str,
             "campaign_variant_title": str(doc.get("campaign_variant_title") or ""),
         },
         "metadata": {
+            **{k: doc[k] for k in ("checkpoint_run_id", "checkpoint_origin_run_id", "tracking_projection", "reproducibility", "framework_reproducibility") if k in doc},
             "experiment_id": experiment_id,
             "proposal_name": proposal_name,
             "profile": str(doc.get("profile") or profile.get("name") or ""),
@@ -838,11 +894,9 @@ def _run_text_panels(run_record: dict[str, Any], related_records: list[dict[str,
 
     add_panel("Ideas", _records_text(_related_records_by_kind(related_records, "idea")))
 
-    refined_idea_record = _find_related_record(related_records, "refined_idea")
-    add_panel("Refined Idea", _record_text(refined_idea_record))
+    add_panel("Refined Idea", _records_text(_related_records_by_kind(related_records, "refined_idea")))
 
-    proposal_record = _find_related_record(related_records, "proposal")
-    proposal_text = _record_text(proposal_record)
+    proposal_text = _records_text(_related_records_by_kind(related_records, "proposal"))
     if not proposal_text:
         proposal = metadata.get("proposal") if isinstance(metadata.get("proposal"), dict) else {}
         proposal_text = _mapping_text(
@@ -858,8 +912,7 @@ def _run_text_panels(run_record: dict[str, Any], related_records: list[dict[str,
 
     add_panel("Run Goal", _run_goal_text(run_record))
 
-    implementation_plan_record = _find_related_record(related_records, "implementation_plan")
-    add_panel("Implementation Plan", _record_text(implementation_plan_record))
+    add_panel("Implementation Plan", _records_text(_related_records_by_kind(related_records, "implementation_plan")))
 
     implementation_record = _find_related_record(related_records, "implementation")
     validation_record = _find_related_record(related_records, "validation_result")

@@ -1,6 +1,7 @@
 """Research pipeline CLI."""
 from __future__ import annotations
 
+from researcher.titles import short_title
 from researcher.storage import FileStore
 import argparse
 import json
@@ -15,6 +16,9 @@ from core.utils.stdio import configure_output as _configure_output
 from configs.config import dev_path
 from core.handoffs import resolve_next_step_seed, resolve_proposal_seed, resolve_run_handoff_seed
 from core.graph.builder import pipeline_steps
+from core.application import build_initial_state, run_pipeline_graph as _application_run
+from core.reporting import print_results as _print_results
+from core.graph import checkpoints
 from core.maintenance.dev_cleanup import run_periodic_dev_cleanup
 from core.pipeline_resume import build_resume_state, ensure_resume_state_for_node
 from core.utils.logger import setup_logging, get_logger, temporarily_raise_console_log_level
@@ -103,9 +107,7 @@ def _write_state_snapshot(profile_name: str, step_name: str, state: dict[str, An
             serialisable[key] = value
         except Exception:
             log.debug("main | Skipping non-serialisable key %r", key)
-    out_path = dev_path("state", profile_name, f"after_{step_name}.json")
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    FileStore.snapshot(out_path, serialisable)
+    checkpoints.write(dev_path("state", profile_name), step_name, serialisable)
 
 
 def _format_brainstorm_cli_output(text: str) -> str:
@@ -288,51 +290,6 @@ def _choose_run_mode(args: argparse.Namespace) -> str:
 
 
 
-def build_initial_state(
-    profile_name: str,
-    direction: str,
-    seed: dict[str, Any],
-    *,
-    continue_loop: bool,
-    extra_state: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    root_run_family_id = str(seed.get("root_run_family_id") or f"{profile_name}:{uuid4()}")
-    root_research_direction = str(seed.get("root_research_direction") or direction)
-    initial_state: dict[str, Any] = {
-        "profile_name": profile_name,
-        "research_direction": direction,
-        "continue_loop": continue_loop,
-        "root_run_family_id": root_run_family_id,
-        "root_research_direction": root_research_direction,
-        "errors": [],
-    }
-    for key, value in seed.items():
-        if key in {"profile_name", "research_direction", "continue_loop", "root_run_family_id", "root_research_direction"}:
-            continue
-        if value not in (None, "", [], {}):
-            initial_state[key] = value
-    for key in (
-        "source_next_step_record_id",
-        "source_next_step_title",
-        "source_proposal_seed_record_id",
-        "source_proposal_seed_title",
-        "proposal_seed_planning_notes",
-        "campaign_id",
-        "campaign_title",
-        "campaign_variant_id",
-        "campaign_variant_title",
-        "campaign_variant_index",
-        "campaign_size",
-    ):
-        if seed.get(key) not in (None, "", 0):
-            initial_state[key] = seed[key]
-    if extra_state:
-        for key, value in extra_state.items():
-            if value not in (None, "", 0):
-                initial_state[key] = value
-    return initial_state
-
-
 def run_pipeline_graph(
     profile_name: str,
     profile: dict[str, Any],
@@ -341,51 +298,10 @@ def run_pipeline_graph(
     start_node: str,
     print_results: bool = True,
 ) -> dict[str, Any]:
-    from core.graph.builder import build_graph
-
-    if profile.get("scientific_research"):
-        from core.plugins.loader import load_adapter
-        begin_loop = load_adapter(profile).begin_loop
-        initial_state = begin_loop(profile, initial_state)
-    graph = build_graph(profile, start_node=start_node)
-    steps = pipeline_steps(profile)
-    if start_node in steps:
-        steps = steps[steps.index(start_node):]
-    final_step = steps[-1]
-    terminal_progress.configure_pipeline(steps)
-    log.info(
-        "Invoking pipeline graph profile=%r start_node=%r direction=%r family=%r campaign=%r",
-        profile_name,
-        start_node,
-        initial_state.get("research_direction"),
-        initial_state.get("root_run_family_id"),
-        initial_state.get("campaign_id"),
-    )
-    try:
-        from researcher.execution.lineage import campaign
-        token = campaign.set(initial_state.get('campaign_id') or initial_state.get('root_run_family_id'))
-        try:
-            final_state = graph.invoke(initial_state)
-        finally:
-            campaign.reset(token)
-        if profile.get("scientific_research"):
-            save_snapshot = load_adapter(profile).save_snapshot
-            final_state["scientific_state"] = save_snapshot(profile, final_state, "loop_complete", terminal=True)
-        terminal_progress.finish_stage(final_step)
-        _write_state_snapshot(profile_name, final_step, final_state)
-        return final_state
-    except BaseException as exc:
-        if profile.get("scientific_research") and initial_state.get("scientific_state"):
-            try:
-                save_snapshot = load_adapter(profile).save_snapshot
-                save_snapshot(profile, {**initial_state, "errors": [str(exc)]}, "loop_failed", terminal=True, failed=True)
-            except Exception:
-                log.exception("Scientific state failure; local outbox retained")
-        raise
-    finally:
-        terminal_progress.clear()
-        if "final_state" in locals() and print_results:
-            _print_results(final_state, profile_name)
+    """Compatibility facade for callers of the historic CLI module."""
+    return _application_run(profile_name, profile, initial_state=initial_state,
+                            start_node=start_node, print_results=print_results,
+                            write_snapshot=_write_state_snapshot, reporter=_print_results)
 
 
 def main() -> None:
@@ -524,229 +440,21 @@ def main() -> None:
 
     log.info("Starting pipeline — profile=%r, direction=%r mode=%s", profile_name, direction, run_mode)
 
-    seen_directions: set[str] = set()
-    current_direction = direction
-    pending_next_step_runs: list[dict[str, str]] = []
-    seeded_followup_runs = False
-    total_planned_runs: int | None = 1 if run_mode == "single" else None
-    completed_runs = 0
-    root_run_family_id = str(seed.get("root_run_family_id") or f"{profile_name}:{uuid4()}")
-    root_research_direction = str(seed.get("root_research_direction") or direction)
-    seed["root_run_family_id"] = root_run_family_id
-    seed["root_research_direction"] = root_research_direction
     campaign_state = {
         "campaign_id": str(args.campaign_id or seed.get("campaign_id") or ""),
-        "campaign_title": str(args.campaign_title or seed.get("campaign_title") or ""),
+        "campaign_title": short_title(args.campaign_title or seed.get("campaign_title") or direction),
         "campaign_variant_id": str(args.campaign_variant_id or seed.get("campaign_variant_id") or ""),
         "campaign_variant_title": str(args.campaign_variant_title or seed.get("campaign_variant_title") or ""),
         "campaign_variant_index": int(args.campaign_variant_index or seed.get("campaign_variant_index") or 0),
         "campaign_size": int(args.campaign_size or seed.get("campaign_size") or 0),
     }
-    initial_state = build_initial_state(
-        profile_name,
-        current_direction,
-        seed,
-        continue_loop=(run_mode == "loop"),
-        extra_state=campaign_state,
-    )
+    from core.application import run_iterations
+    run_iterations(profile_name, profile, seed=seed, start_node=start_node,
+                   run_mode=run_mode, campaign_state=campaign_state,
+                   run_graph=run_pipeline_graph, reporter=_print_results,
+                   write_snapshot=_write_state_snapshot,
+                   next_step_seeds=_next_step_seeds, next_loop_seed=_next_loop_seed)
 
-    from core.plugins.loader import load_adapter
-
-    can_start = None
-    if profile.get("experiment_adapter"):
-        can_start = getattr(load_adapter(profile), "can_start_iteration", None)
-    while True:
-        if can_start and (completed_runs or start_node == pipeline_steps(profile)[0]):
-            if not can_start(profile, completed_runs):
-                log.info("Stopping because the iteration or trial budget is exhausted.")
-                break
-        current_run_number = completed_runs + 1
-        if total_planned_runs is not None:
-            log.info(
-                "Top-level run %d/%d starting direction=%r mode=%s",
-                current_run_number,
-                total_planned_runs,
-                current_direction,
-                run_mode,
-            )
-            print(f"\n[{profile_name}] Top-level run {current_run_number}/{total_planned_runs}")
-        else:
-            log.info(
-                "Top-level run %d starting direction=%r mode=%s",
-                current_run_number,
-                current_direction,
-                run_mode,
-            )
-            print(f"\n[{profile_name}] Top-level run {current_run_number}")
-        print(f"\n[{profile_name}] Researching: {current_direction!r}\n")
-        try:
-            final_state = run_pipeline_graph(
-                profile_name,
-                profile,
-                initial_state=initial_state,
-                start_node=start_node,
-                print_results=False,
-            )
-        except Exception:
-            log.critical("Pipeline raised an unhandled exception", exc_info=True)
-            raise
-
-        _print_results(final_state, profile_name)
-        seen_directions.add(current_direction)
-        completed_runs += 1
-
-        if run_mode == "single":
-            break
-
-        if run_mode == "next_steps_once":
-            if not seeded_followup_runs:
-                pending_next_step_runs = _next_step_seeds(profile_name, current_direction, final_state)
-                seeded_followup_runs = True
-                if not pending_next_step_runs:
-                    log.info("Stopping because no proposed next steps were returned.")
-                    break
-                pending_next_step_runs = [
-                    seed for seed in pending_next_step_runs
-                    if str(seed.get("research_direction") or "").strip() not in seen_directions
-                ]
-                if not pending_next_step_runs:
-                    log.info("Stopping because all proposed next steps have already been seen.")
-                    break
-                total_planned_runs = 1 + len(pending_next_step_runs)
-                log.info("Running %d proposed next step(s) once before stopping.", len(pending_next_step_runs))
-            elif not pending_next_step_runs:
-                log.info("Completed one-time follow-up run set; stopping without recursing into later next steps.")
-                break
-            next_seed = pending_next_step_runs.pop(0)
-            next_direction = str(next_seed["research_direction"])
-            if next_direction in seen_directions:
-                log.info("Skipping one-time follow-up because direction was already seen: %r", next_direction)
-                if pending_next_step_runs:
-                    continue
-                break
-            log.info(
-                "Running one-time follow-up next_step=%r next_direction=%r remaining=%d",
-                next_seed.get("source_next_step_title"),
-                next_direction,
-                len(pending_next_step_runs),
-            )
-            current_direction = next_direction
-            next_run_seed = {
-                "research_direction": current_direction,
-                "root_run_family_id": root_run_family_id,
-                "root_research_direction": root_research_direction,
-                "source_next_step_record_id": next_seed["source_next_step_record_id"],
-                "source_next_step_title": next_seed["source_next_step_title"],
-                **campaign_state,
-            }
-            initial_state = build_initial_state(
-                profile_name,
-                current_direction,
-                next_run_seed,
-                continue_loop=False,
-            )
-            continue
-
-        if profile.get("director", {}).get("enabled"):
-            from core.graph import director
-
-            if can_start and not can_start(profile, completed_runs):
-                decision = director.stop("Iteration or trial budget exhausted")
-            else:
-                decision = director.decide(profile, final_state)
-            log.info("Scientific director | %s: %s", decision["action"], decision["reason"])
-            _write_state_snapshot(profile_name, "director", {**final_state, "director_decision": decision})
-            from core.graph.history import record
-            record(dev_path("state",profile_name),"director",{**final_state,"director_decision":decision},{"director_decision":decision})
-            if decision["action"] == "stop":
-                break
-            start_node, carry = director.followup(final_state, decision)
-            current_direction = decision["direction"]
-            initial_state = build_initial_state(
-                profile_name, current_direction,
-                {**campaign_state, **carry, "root_run_family_id": root_run_family_id,
-                 "root_research_direction": root_research_direction},
-                continue_loop=True,
-            )
-            continue
-
-        next_seed = _next_loop_seed(profile_name, current_direction, final_state)
-        if not next_seed:
-            break
-        next_direction = str(next_seed["research_direction"])
-        if not next_direction or next_direction in seen_directions:
-            log.info("Loop stopping because next direction is empty or already seen: %r", next_direction)
-            break
-        log.info(
-            "Loop continuing with next_step=%r next_direction=%r",
-            next_seed.get("source_next_step_title"),
-            next_direction,
-        )
-        current_direction = next_direction
-        next_run_seed = {
-            "research_direction": current_direction,
-            "root_run_family_id": root_run_family_id,
-            "root_research_direction": root_research_direction,
-            "source_next_step_record_id": next_seed["source_next_step_record_id"],
-            "source_next_step_title": next_seed["source_next_step_title"],
-            **campaign_state,
-        }
-        initial_state = build_initial_state(
-            profile_name,
-            current_direction,
-            next_run_seed,
-            continue_loop=True,
-        )
-
-
-def _print_results(state: dict, profile_name: str) -> None:
-    print("\n" + "=" * 72)
-    print(f"PIPELINE COMPLETE  [{profile_name}]")
-    if state.get("scientific_state"):
-        print(state["scientific_state"].get("summary_markdown", ""))
-    print("=" * 72)
-
-    stored = state.get("stored_result_ids") or []
-    if stored:
-        print(f"Stored results ({len(stored)}): {stored}")
-
-    eval_summary = state.get("evaluation_summary") or {}
-    if eval_summary:
-        best = eval_summary.get("best_proposal")
-        best_val = eval_summary.get("best_metric_value")
-        metric = eval_summary.get("best_metric_name", "")
-        if best:
-            print(f"Best result: {best} — {metric}={best_val:.4f}" if isinstance(best_val, float) else f"Best: {best}")
-
-    next_steps = state.get("next_steps") or []
-    if next_steps:
-        print(f"\nProposed next steps ({len(next_steps)}):")
-        for i, s in enumerate(next_steps, 1):
-            print(f"  {i}. [{s.get('priority', '?')}] {s.get('title', '(no title)')}")
-            if s.get("rationale"):
-                print(f"     {s['rationale']}")
-            if s.get("suggested_direction"):
-                print(f"     → {s['suggested_direction']}")
-    selection = state.get("next_step_selection") or {}
-    dropped = selection.get("dropped") or []
-    if selection:
-        print(
-            f"\nNext-step selection: mode={selection.get('ranking_mode', '?')} "
-            f"selected={len(selection.get('selected') or [])} dropped={len(dropped)}"
-        )
-        for item in dropped[:5]:
-            title = item.get("title") or item.get("suggested_direction") or "(untitled)"
-            print(f"  drop: {title} [{item.get('drop_reason', '?')}]")
-        if len(dropped) > 5:
-            print(f"  ... {len(dropped) - 5} more dropped candidate(s)")
-
-    errors = state.get("errors") or []
-    if errors:
-        print(f"\nErrors ({len(errors)}):")
-        for e in errors:
-            print(f"  - {e}")
-
-    print("=" * 72 + "\n")
 
 
 def _resolve_start_node(profile_name: str, profile: dict[str, Any], args: argparse.Namespace) -> str:
@@ -794,6 +502,15 @@ def _load_resume_snapshot(
         raise ValueError(f"Resume snapshot is not valid JSON: {path}: {exc}") from exc
     if not isinstance(state, dict):
         raise ValueError(f"Resume snapshot must contain a JSON object: {path}")
+    expected_stage = None
+    if snapshot == "auto":
+        steps = pipeline_steps(profile)
+        expected_stage = _canonical_step_name(steps[steps.index(start_node) - 1])
+    checkpoints.verify(state, profile_name, path, expected_stage)
+    if state.get("checkpoint_schema") == 1:
+        state["resume_completed_stages"] = list(state.get("completed_stages") or [])
+    else:
+        state.pop("resume_completed_stages", None)
     state.setdefault("profile_name", profile_name)
     state.setdefault("errors", [])
     return state
@@ -809,7 +526,7 @@ def _resume_snapshot_path(profile_name: str, profile: dict[str, Any], start_node
     if index <= 0:
         raise ValueError("--resume-snapshot auto requires --start-node to be after the first pipeline node")
     previous = _canonical_step_name(steps[index - 1])
-    return dev_path("state", profile_name, f"after_{previous}.json")
+    return checkpoints.resolve(dev_path("state", profile_name), previous)
 
 
 def _canonical_step_name(node_name: str) -> str:
@@ -902,21 +619,8 @@ def _next_loop_seed(profile_name: str, current_direction: str, state: dict[str, 
 
 
 def _next_step_seeds(profile_name: str, current_direction: str, state: dict[str, Any]) -> list[dict[str, str]]:
-    from core.memory.defaults import next_step_record_id
-
-    next_steps = state.get("next_steps") or []
-    seeds: list[dict[str, str]] = []
-    for step in next_steps:
-        next_direction = str(step.get("suggested_direction") or step.get("title") or "").strip()
-        if not next_direction:
-            continue
-        title = str(step.get("title") or step.get("suggested_direction") or "next_step").strip()
-        seeds.append({
-            "research_direction": next_direction,
-            "source_next_step_record_id": next_step_record_id(profile_name, current_direction, step),
-            "source_next_step_title": title,
-        })
-    return seeds
+    from core.application import next_step_seeds
+    return next_step_seeds(profile_name,current_direction,state)
 
 
 def _edit_brainstorm_plan(state: dict[str, Any], brainstorm_cfg: dict[str, Any]) -> dict[str, Any]:

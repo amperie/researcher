@@ -31,3 +31,16 @@ Trial 12 compares both predictions on 120 unseen samples. The line’s mean abso
 Start with a brainstorm if the question is still open, or bring an existing plan straight to implementation. A model researcher might test whether activation patterns predict unreliable answers. A trading researcher might compare an entry rule with and without a market filter across successive time periods.
 
 [Campaign examples](examples/) · [Developer guide](docs/getting-started.md) · [Provider interface](docs/providers.md)
+
+### Building extensions
+
+Start with the [AI-oriented extension authoring guide](docs/extensibility/index.md)
+and runnable examples in `examples/extensions/`. Validate new manifests,
+campaigns, and evidence views with the installed `researcher-contract` command.
+The new declarative semantic workspace is available at `/ui`; the legacy
+Explorer remains at `/` for rollout and rollback. Providers can opt into the
+[versioned semantic presentation contract](docs/extensibility/semantic-presentation.md)
+without changing their existing methods or adding frontend code. The
+[normative UX engineering specification](docs/ux-engineering.md) defines the
+reviewed component extension process; arbitrary plugin frontend registration
+is unsupported. See the [Explorer guide](web/README.md) for verification.

@@ -1,0 +1,24 @@
+{
+  "source": "Hand-authored synthetic PM2.5 calibration fixture; not field measurements",
+  "recorded_at": "2026-01-01T12:00:00+00:00",
+  "dataset_id": "synthetic-pm25-holdout-v1",
+  "protocol_id": "paired-pm25-holdout-v1",
+  "unit": "µg/m³",
+  "candidate_rule": "Subtract a fixed, predeclared 5 µg/m³ offset from each raw sensor reading. No fitting on the held-out rows.",
+  "baseline_rule": "Use the same raw sensor readings without correction.",
+  "target": "Synthetic reference concentration",
+  "split": "Six fixed, paired held-out observations. No training dataset or sampling model is represented.",
+  "limitations": [
+    "Six synthetic observations only; no real sensor or field validation.",
+    "The fixed offset is an illustrative assumption, not a learned calibration from real data.",
+    "No independent replication, uncertainty interval, or significance test; site, season, humidity, and sensor drift are untested."
+  ],
+  "observations": [
+    {"id": "obs-01", "reference": 8, "raw": 14, "calibrated": 9},
+    {"id": "obs-02", "reference": 16, "raw": 21, "calibrated": 16},
+    {"id": "obs-03", "reference": 24, "raw": 28, "calibrated": 23},
+    {"id": "obs-04", "reference": 32, "raw": 35, "calibrated": 30},
+    {"id": "obs-05", "reference": 40, "raw": 47, "calibrated": 42},
+    {"id": "obs-06", "reference": 48, "raw": 53, "calibrated": 48}
+  ]
+}

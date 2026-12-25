@@ -1,0 +1,18 @@
+{
+  "name": "researcher-ui-test",
+  "private": true,
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@playwright/test": "1.57.0",
+    "@axe-core/playwright": "4.11.1"
+  },
+  "scripts": {
+    "generate:ui": "python tools/generate_semantic_types.py",
+    "check:generated": "python tools/generate_semantic_types.py --check",
+    "build:ui": "tsc -p ui/tsconfig.json",
+    "check:ui": "tsc -p ui/tsconfig.json --noEmit",
+    "test:ui": "python tools/ui_visual_baselines.py && playwright test -c ui/playwright.config.ts",
+    "check:boundaries": "node tools/check_ui_boundaries.cjs && node --test ui/tests/boundaries.test.cjs",
+    "test:compiler": "node --test ui/tests/compiler.test.mjs"
+  }
+}

@@ -155,6 +155,8 @@ def save_proposal_seed(
     profile: dict[str, Any],
     source_run_record: dict[str, Any],
     payload: dict[str, Any],
+    *,
+    existing_record: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     metadata = dict(source_run_record.get("metadata") or {})
     record_id = str(payload.get("record_id") or "").strip() or f"proposal_seed:{uuid4()}"
@@ -173,14 +175,35 @@ def save_proposal_seed(
     updated_at = _now_iso()
     source_record_id = str(source_run_record.get("record_id") or "")
     source_experiment_id = str(metadata.get("experiment_id") or "")
-    root_run_family_id = str(metadata.get("root_run_family_id") or "")
-    root_research_direction = str(metadata.get("root_research_direction") or metadata.get("research_direction") or research_direction or "")
-    campaign_id = str(payload.get("campaign_id") or metadata.get("campaign_id") or "").strip()
-    campaign_title = str(payload.get("campaign_title") or metadata.get("campaign_title") or "").strip()
-    campaign_variant_id = str(payload.get("campaign_variant_id") or "").strip()
-    campaign_variant_title = str(payload.get("campaign_variant_title") or "").strip()
-    campaign_variant_index = int(payload.get("campaign_variant_index") or 0)
-    campaign_size = int(payload.get("campaign_size") or 0)
+    if existing_record is not None and (
+        existing_record.get("record_id") != record_id
+        or existing_record.get("object_type") != "proposal_seed"
+        or existing_record.get("domain") != profile.get("name")
+        or str((existing_record.get("metadata") or {}).get("source_experiment_record_id")
+               or (existing_record.get("content") or {}).get("source_experiment_record_id") or "") != source_record_id
+    ):
+        raise ValueError("Existing proposal seed does not match this profile and source run")
+    # Existing saved campaign/variant lineage is not an editor form field.
+    # Web updates supply an independently verified exact record. Preserve
+    # omitted values without changing explicitly supplied legacy API fields
+    # or creation semantics (including campaign creation).
+    old_meta = dict((existing_record or {}).get("metadata") or {})
+    old_content = dict((existing_record or {}).get("content") or {})
+
+    def prior(key, default):
+        return old_meta.get(key, old_content.get(key, default))
+
+    def campaign_value(key, default):
+        return default if key in payload else prior(key, default)
+
+    root_run_family_id = str(prior("root_run_family_id", metadata.get("root_run_family_id") or "") or "")
+    root_research_direction = str(prior("root_research_direction", metadata.get("root_research_direction") or metadata.get("research_direction") or research_direction or "") or "")
+    campaign_id = str(campaign_value("campaign_id", payload.get("campaign_id") or metadata.get("campaign_id") or "") or "").strip()
+    campaign_title = str(campaign_value("campaign_title", payload.get("campaign_title") or metadata.get("campaign_title") or "") or "").strip()
+    campaign_variant_id = str(campaign_value("campaign_variant_id", payload.get("campaign_variant_id") or "") or "").strip()
+    campaign_variant_title = str(campaign_value("campaign_variant_title", payload.get("campaign_variant_title") or "") or "").strip()
+    campaign_variant_index = int(campaign_value("campaign_variant_index", payload.get("campaign_variant_index") or 0) or 0)
+    campaign_size = int(campaign_value("campaign_size", payload.get("campaign_size") or 0) or 0)
     prompt_preview = build_proposal_seed_preview({
         "title": title,
         "research_direction": research_direction,

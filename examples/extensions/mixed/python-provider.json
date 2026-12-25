@@ -1,0 +1,8 @@
+{
+  "api": "researcher/1",
+  "version": "1.0",
+  "command": ["{python}", "sample.py"],
+  "methods": ["sample"],
+  "timeout": 10,
+  "recovery_policy": "reconcile"
+}

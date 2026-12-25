@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noEmitOnError": true,
+    "rootDir": ".",
+    "outDir": "../web/static/ui",
+    "skipLibCheck": true
+  },
+  "include": ["contracts/**/*.ts", "shell/**/*.ts", "api/**/*.ts", "presentation/**/*.ts", "registry/**/*.ts", "design-system/**/*.ts", "semantic-components/**/*.ts", "diagnostics/**/*.ts"]
+}

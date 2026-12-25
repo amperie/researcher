@@ -1,0 +1,26 @@
+name: stage_fixture
+llm: {}
+prompts: {}
+pipeline:
+  steps: [domain_measure, domain_report]
+  extensions:
+    domain_measure:
+      api: researcher/stage/1
+      manifest: provider.json
+      method: measure
+      reads: [research_direction]
+      outputs: [score]
+      output_types: {score: number}
+      evidence:
+        score: {kind: metric, description: Deterministic sample, unit: ratio}
+      config: {seed: 31}
+    domain_report:
+      api: researcher/stage/1
+      manifest: provider.json
+      method: report
+      after: [domain_measure]
+      consumes: [domain_measure]
+      outputs: [finding]
+      output_types: {finding: string}
+      evidence:
+        finding: {kind: summary, description: Fixture observation}

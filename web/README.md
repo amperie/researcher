@@ -50,3 +50,47 @@ The progression list follows the selected loop. Copy link preserves the selectio
 State and artifacts may contain sensitive data.
 Run `node navigator/browser_test.mjs` with Node 22 and Edge against a populated server
 with a multi-loop run and a saved record. Set CHROME_BIN for another Chromium executable.
+
+## Semantic workspace
+
+The opt-in `/ui` route renders versioned, host-validated semantic presentations
+through the shared component registry. The existing `/` workspace is still the
+default and remains the rollback option. The new workspace implements the
+saved-record inspector and handoff/proposal-seed editors, archive Ask with
+source navigation, system inventory/diagnostics and scan-confirm-delete, plus
+scoped lineage and evidence. On mobile, expand **Run tools** for original
+evidence, state/changes, record tools, Ask and Copy link. Record sections
+are not an execution timeline; state/changes require actual recorded stages.
+The [UX audit](../docs/ux/06-final-audit.md) records tested parity and limitations;
+no live deployment is implied.
+No provider changes are required for legacy views. See the
+[normative UX specification](../docs/ux-engineering.md) and the
+[public semantic extension guide](../docs/extensibility/semantic-presentation.md).
+
+To develop and test the semantic workspace from the repository root:
+
+```sh
+npm ci
+npm run check:generated
+npm run build:ui
+npm run check:boundaries
+npm run test:compiler
+npx playwright install --with-deps chromium
+npm run test:ui
+```
+
+The compiled browser modules are checked in so production deployment does not
+need Node. Browser tests use isolated synthetic fixtures and never run research
+experiments or access live providers. `PYTHON` selects the test Python environment
+(with `.[graph,test]` installed), and `CHROME_BIN` optionally selects a local
+Chromium executable. CI uses the Playwright-pinned Chromium and Liberation Sans
+font. The visual snapshots are restored from tracked base64 text; deliberate
+visual updates require generating, reviewing and explicitly capturing the
+new screenshots with `python tools/ui_visual_baselines.py --capture`.
+
+The browser test fixture executes actual local SDK/provider subprocesses,
+journal/history and queue projections, isolated saved-record and artifact
+services, and a synthetic archive answer; it does not invoke a paid AI
+provider. Destructive maintenance tests affect only disposable fixture objects.
+Explicitly verify any real storage, execution or provider integrations on your
+own sanitized test deployment before switching defaults.

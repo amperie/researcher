@@ -16,7 +16,7 @@ from web.service import (
     execute_brainstorm_session,
     get_brainstorm_session,
     get_run_bundle,
-    list_run_summaries,
+    saved_record_listing,
     scan_orphans,
 )
 
@@ -25,11 +25,13 @@ APP_ROOT = Path(__file__).resolve().parent
 STATIC_ROOT = APP_ROOT / "static"
 
 from navigator.routes import install
-from navigator.archive import identity
 from web.progress import router
 
 app = FastAPI(title="Researcher workspace", version="1.0.0")
 app.include_router(router)
+from web.ui_api import router as presentation_router
+app.include_router(presentation_router)
+app.state.presentation_records_enabled = True
 install(app)
 app.mount("/static", StaticFiles(directory=str(STATIC_ROOT)), name="static")
 
@@ -39,16 +41,18 @@ def index() -> FileResponse:
     return FileResponse(STATIC_ROOT / "index.html", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/ui")
+def semantic_workspace() -> FileResponse:
+    """Opt-in semantic workspace; the existing root stays the default."""
+    return FileResponse(STATIC_ROOT / "ui" / "index.html", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/runs")
 def api_runs(
     profile: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> dict:
-    rows = list_run_summaries(profile_name=profile, limit=limit)
-    for r in rows:
-        if r.get("root_run_family_id") and r.get("profile_name"):
-            r["family_key"] = identity(r["profile_name"], r["root_run_family_id"])
-    return {"runs": rows}
+    return saved_record_listing(profile, limit)
 
 
 @app.get("/api/runs/{profile_name}/{record_id}")

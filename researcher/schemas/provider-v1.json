@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Researcher v1 provider manifest",
+  "type": "object",
+  "required": [
+    "api",
+    "command",
+    "methods"
+  ],
+  "properties": {
+    "api": {
+      "const": "researcher/1"
+    },
+    "command": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "methods": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "timeout": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 120
+    },
+    "recovery_policy": {
+      "enum": [
+        "reconcile",
+        "legacy_retry"
+      ]
+    },
+    "view_contract": {
+      "const": "researcher/view/1"
+    },
+    "process_lifecycle": {
+      "enum": [
+        "legacy",
+        "managed"
+      ],
+      "default": "legacy"
+    },
+    "presentation_versions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^researcher\\.presentation/[1-9][0-9]{0,5}$"
+      },
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "description": "Optional native read-only semantic presentation majors; requires explorer.presentation. Unlisted versions never negotiated."
+    }
+  },
+  "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "presentation_versions"
+        ]
+      },
+      "then": {
+        "properties": {
+          "methods": {
+            "contains": {
+              "const": "explorer.presentation"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "methods": {
+            "contains": {
+              "const": "explorer.presentation"
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "presentation_versions"
+        ]
+      }
+    }
+  ]
+}

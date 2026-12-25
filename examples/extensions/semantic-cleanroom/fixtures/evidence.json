@@ -1,0 +1,123 @@
+{
+  "api": "researcher.presentation/1",
+  "resource": {
+    "kind": "study",
+    "id": "pm25-calibration-holdout",
+    "revision": "sha256-57e93327e438c2234952026e7a1e3b584ab1024da0ad3611f83c7e2892260666"
+  },
+  "view": "evidence",
+  "title": "PM2.5 sensor calibration — synthetic held-out comparison",
+  "state": "ready",
+  "models": [
+    {
+      "id": "method-errors",
+      "type": "comparison_table",
+      "description": "Both summaries use the six paired errors. Lower is better for both columns; max is descriptive only.",
+      "columns": [
+        {
+          "id": "mae",
+          "label": "Mean absolute error",
+          "unit": "µg/m³",
+          "format": {
+            "kind": "decimal",
+            "precision": 2
+          },
+          "objective": {
+            "kind": "minimize"
+          }
+        },
+        {
+          "id": "max-ae",
+          "label": "Maximum absolute error",
+          "unit": "µg/m³",
+          "format": {
+            "kind": "decimal",
+            "precision": 2
+          },
+          "objective": {
+            "kind": "minimize"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "id": "raw",
+          "label": "Uncorrected sensor",
+          "values": [
+            {
+              "column_id": "mae",
+              "value": 5.0
+            },
+            {
+              "column_id": "max-ae",
+              "value": 7
+            }
+          ],
+          "evidence_refs": [
+            "paired-pm25-readings"
+          ]
+        },
+        {
+          "id": "calibrated",
+          "label": "Fixed-offset calibration",
+          "values": [
+            {
+              "column_id": "mae",
+              "value": 1.0
+            },
+            {
+              "column_id": "max-ae",
+              "value": 2
+            }
+          ],
+          "evidence_refs": [
+            "paired-pm25-readings"
+          ]
+        }
+      ],
+      "comparison": {
+        "status": "comparable",
+        "protocol_id": "paired-pm25-holdout-v1",
+        "scope": "Same six paired held-out synthetic PM2.5 observations; same reference concentrations.",
+        "sample_size": 6,
+        "aggregation": "Mean and maximum of the six absolute errors, separately by method."
+      },
+      "evidence_refs": [
+        "paired-pm25-readings"
+      ]
+    },
+    {
+      "id": "artifacts",
+      "type": "artifact_list",
+      "items": [
+        {
+          "ref": "paired-pm25-readings",
+          "label": "Six paired PM2.5 readings (JSON)",
+          "kind": "json",
+          "handle": "paired-pm25-readings",
+          "availability": "available",
+          "source": "Hand-authored synthetic PM2.5 calibration fixture; not field measurements",
+          "revision": "sha256-57e93327e438c2234952026e7a1e3b584ab1024da0ad3611f83c7e2892260666",
+          "description": "Original paired synthetic concentrations, fixed offset, absolute errors and protocol."
+        }
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "id": "section-method-errors",
+      "intent": "compare_trials",
+      "model_ref": "method-errors",
+      "priority": "primary",
+      "disclosure": "default"
+    },
+    {
+      "id": "section-artifacts",
+      "intent": "inspect_artifacts",
+      "model_ref": "artifacts",
+      "priority": "primary",
+      "disclosure": "default"
+    }
+  ],
+  "actions": []
+}

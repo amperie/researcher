@@ -4,16 +4,18 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
+from researcher.events import span
 
 import pymongo
 
 from configs.config import get_config, dev_path
-from core.artifacts.spool import ArtifactSpool
+from core.artifacts.spool import ArtifactSpool, atomic_copy, atomic_bytes
 from core.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -54,16 +56,14 @@ class FilesystemArtifactBackend:
 
     def put_file(self, src_path: str | Path, key: str) -> str:
         src = Path(src_path)
-        dest = self.root / key
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(src.read_bytes())
+        dest = self._path(key)
+        atomic_copy(src, dest)
         log.debug("artifacts.store | Filesystem stored file src=%r dest=%r", str(src), str(dest))
         return str(dest.resolve())
 
     def put_bytes(self, data: bytes, key: str, content_type: str | None = None) -> str:
-        dest = self.root / key
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
+        dest = self._path(key)
+        atomic_bytes(dest, data)
         log.debug(
             "artifacts.store | Filesystem stored bytes dest=%r size_bytes=%d content_type=%r",
             str(dest),
@@ -72,18 +72,28 @@ class FilesystemArtifactBackend:
         )
         return str(dest.resolve())
 
+    def _path(self, key):
+        path = (self.root / key).resolve()
+        if not path.is_relative_to(self.root.resolve()) or path == self.root.resolve():
+            raise ValueError("Artifact key escapes filesystem backend root")
+        return path
+
+    def fingerprint(self, key):
+        path = self._path(key)
+        return {"sha256": _sha256_file(path), "size_bytes": path.stat().st_size}
+
     def list_keys(self) -> list[str]:
         if not self.root.exists():
             return []
         return [str(path.relative_to(self.root)).replace("\\", "/") for path in self.root.rglob("*") if path.is_file()]
 
     def delete(self, key: str) -> None:
-        dest = self.root / key
+        dest = self._path(key)
         if not dest.exists():
             return
         dest.unlink()
         parent = dest.parent
-        while parent != self.root and parent.exists():
+        while parent != self.root.resolve() and parent.exists():
             try:
                 parent.rmdir()
             except OSError:
@@ -120,8 +130,11 @@ class S3ArtifactBackend:
             )
 
     def put_file(self, src_path: str | Path, key: str) -> str:
+        return self.put_file_with_type(src_path, key, mimetypes.guess_type(str(src_path))[0])
+
+    def put_file_with_type(self, src_path: str | Path, key: str, content_type: str | None = None) -> str:
         object_key = self._object_key(key)
-        extra_args = _s3_extra_args(Path(src_path))
+        extra_args = {"ContentType": content_type} if content_type else {}
         with Path(src_path).open("rb") as fh:
             self.client.upload_fileobj(fh, self.bucket, object_key, ExtraArgs=extra_args or None)
         log.debug(
@@ -151,23 +164,50 @@ class S3ArtifactBackend:
         )
         return self._uri(object_key)
 
+    def fingerprint(self, key):
+        # key is the persisted object key (already prefixed). ETag is NOT
+        # an authoritative SHA-256, especially for multipart uploads.
+        response = self.client.get_object(Bucket=self.bucket, Key=key)
+        body = response["Body"]
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            for chunk in iter(lambda: body.read(1024 * 1024), b""):
+                digest.update(chunk)
+                size += len(chunk)
+        finally:
+            body.close()
+        return {"sha256": digest.hexdigest(), "size_bytes": size}
+
     def list_keys(self) -> list[str]:
         continuation_token: str | None = None
+        seen_tokens: set[str] = set()
         keys: list[str] = []
         while True:
             kwargs: dict[str, Any] = {"Bucket": self.bucket}
             if continuation_token:
                 kwargs["ContinuationToken"] = continuation_token
             response = self.client.list_objects_v2(**kwargs)
-            for item in response.get("Contents", []) or []:
-                key = str(item.get("Key") or "")
-                if key:
-                    keys.append(key)
-            if not response.get("IsTruncated"):
+            if not isinstance(response, dict) or type(response.get("IsTruncated")) is not bool:
+                raise RuntimeError("Incomplete S3 listing: invalid pagination response")
+            contents = response.get("Contents", [])
+            if not isinstance(contents, list):
+                raise RuntimeError("Incomplete S3 listing: invalid Contents")
+            for item in contents:
+                key = item.get("Key") if isinstance(item, dict) else None
+                if not isinstance(key, str) or not key:
+                    raise RuntimeError("Incomplete S3 listing: invalid object Key")
+                keys.append(key)
+            if not response["IsTruncated"]:
                 break
-            continuation_token = str(response.get("NextContinuationToken") or "")
-            if not continuation_token:
-                break
+            continuation_token = response.get("NextContinuationToken")
+            if not isinstance(continuation_token, str) or not continuation_token.strip():
+                # A truncated page without a usable token is not a complete
+                # inventory, and must not authorize orphan deletion.
+                raise RuntimeError("Incomplete S3 listing: missing or invalid continuation token")
+            if continuation_token in seen_tokens:
+                raise RuntimeError("Incomplete S3 listing: repeated continuation token")
+            seen_tokens.add(continuation_token)
         return keys
 
     def delete(self, key: str) -> None:
@@ -219,6 +259,14 @@ class MongoArtifactMetadataStore:
         )
         return doc
 
+    def put_pending(self, record: dict[str, Any]) -> None:
+        """Publish pending evidence only if the ID has no canonical record.
+
+        Never replace a concurrent uploaded record, even if its earlier
+        metadata commit response was lost.
+        """
+        self.collection.update_one({"artifact_id": record["artifact_id"]}, {"$setOnInsert": dict(record)}, upsert=True)
+
     def get(self, artifact_id: str) -> dict[str, Any] | None:
         record = self.collection.find_one({"artifact_id": artifact_id})
         if not record:
@@ -245,26 +293,123 @@ class ArtifactStore:
     backend: ArtifactBackend
     spool: ArtifactSpool | None = None
 
-    def _persist(self, key, record, *, src=None, data=None):
-        if self.spool is None:
-            uri = self.backend.put_file(src, key) if src is not None else self.backend.put_bytes(
-                data, key, content_type="application/json")
-            return self.metadata_store.put({**record, "uri": uri, **_artifact_location(self.backend, key, uri)})
-        folder = self.spool.stage(key, record, src=src, data=data)
-        try:
-            return self.spool.deliver(folder, self.backend, self.metadata_store, _artifact_location)
-        except Exception as exc:
-            log.warning("Artifact %s queued for retry: %s", record["artifact_id"], exc)
-            pending = {**record, "uri": str((folder / "payload").resolve()),
-                       "storage_backend": "local_spool", "upload_status": "pending"}
-            try:
-                self.metadata_store.put(pending)
-            except Exception:
-                log.exception("Artifact metadata also unavailable; durable manifest retained")
-            return pending
+    def _destination(self):
+        return _destination_identity(self.backend, self.metadata_store)
 
-    def flush_pending(self):
-        return self.spool.flush(self.backend, self.metadata_store, _artifact_location) if self.spool else []
+    def _persist(self, key, record, *, src=None, data=None):
+        with span("artifact.publish", call_id=uuid4().hex) as operation:
+            saved = self._persist_bytes(key, record, src=src, data=data)
+            pending = isinstance(saved, dict) and saved.get("upload_status") == "pending"
+            operation.complete("pending" if pending else "completed", pending_projections=int(pending))
+            return saved
+
+    def _persist_bytes(self, key, record, *, src=None, data=None):
+        if self.spool is None:
+            # Preserve direct-storage behavior, but ensure the hash describes
+            # the exact bytes uploaded even if a source changes during copying.
+            if src is not None:
+                with tempfile.TemporaryDirectory(prefix="artifact-snapshot-") as temp:
+                    snapshot = Path(temp) / Path(src).name
+                    atomic_copy(Path(src), snapshot)
+                    if _sha256_file(snapshot) != record["sha256"] or snapshot.stat().st_size != record["size_bytes"]:
+                        raise ValueError("Artifact changed during staging")
+                    uri = self.backend.put_file(snapshot, key)
+            else:
+                uri = self.backend.put_bytes(data, key, content_type="application/json")
+            return self.metadata_store.put({**record, "uri": uri, **_artifact_location(self.backend, key, uri)})
+        target = self._destination()
+        folder = self.spool.stage(key, record, src=src, data=data, target=target)
+        delivered = self.spool.deliver(folder, self.backend, self.metadata_store, _artifact_location,
+                                       target=target, return_pending=True)
+        if delivered.get("upload_status") == "pending":
+            log.warning("Artifact %s queued for retry: %s", record["artifact_id"], delivered.get("projection_error", "pending"))
+        return delivered
+
+    def flush_pending(self, *, dry_run=False, respect_backoff=False):
+        with span("artifact.inspect_pending" if dry_run else "artifact.flush", call_id=uuid4().hex) as operation:
+            results = self.spool.flush(self.backend, self.metadata_store, _artifact_location, target=self._destination(),
+                                      dry_run=dry_run, respect_backoff=respect_backoff) if self.spool else []
+            if dry_run:
+                operation.complete("completed", pending_projections=len(results))
+            elif results:
+                operation.complete("partial", failed_projections=len(results))
+            return results
+
+    def pending_projections(self):
+        return self.spool.pending() if self.spool else []
+
+    def resolve(self, reference):
+        """Canonical metadata wins over a cached URI; no historical ref rewrite."""
+        artifact_id = reference if isinstance(reference, str) else reference.get("artifact_id")
+        if not artifact_id:
+            return dict(reference) if isinstance(reference, dict) else None
+        unavailable = False
+        try:
+            record = self.metadata_store.get(artifact_id)
+        except Exception:
+            record = None
+            unavailable = True
+        return _resolve_record(artifact_id, record, self.spool, unavailable=unavailable,
+                               fallback=reference if isinstance(reference, dict) else {})
+
+    def verify(self, reference):
+        """Explicit byte verification; do not manufacture legacy expected hashes."""
+        record = self.resolve(reference)
+        if not record:
+            return {"status": "missing", "reason": "Artifact record not found"}
+        result = {"artifact_id": record.get("artifact_id"), "expected_sha256": record.get("sha256"),
+                  "expected_size_bytes": record.get("size_bytes")}
+        if record.get("integrity_status") in {"missing", "corrupt"}:
+            return {**result, "status": record["integrity_status"], "reason": record.get("error")}
+        if not record.get("uri"):
+            return {**result, "status": "unverified", "reason": record.get("error") or "No resolved URI"}
+        try:
+            if record.get("storage_backend") == "local_spool":
+                if not self.spool:
+                    return {**result, "status": "unverified", "reason": "Local spool not configured"}
+                path = self.spool.root / self.spool._id(record["artifact_id"]) / "payload"
+                observed = {"sha256": _sha256_file(path), "size_bytes": path.stat().st_size}
+                verified_status = "pending"  # Local evidence, not remote upload.
+            else:
+                if record.get("storage_backend") != self.backend.backend_name:
+                    return {**result, "status": "unverified", "reason": "Artifact backend differs from configured backend"}
+                if isinstance(self.backend, S3ArtifactBackend) and (
+                    record.get("storage_bucket") not in (None, "", self.backend.bucket)
+                    or record.get("storage_endpoint_url") not in (None, "", self.backend.endpoint_url)
+                ):
+                    return {**result, "status": "unverified", "reason": "Recorded artifact destination differs"}
+                key = record.get("storage_key")
+                if not key:
+                    return {**result, "status": "unverified", "reason": "Artifact has no recorded storage key"}
+                if isinstance(self.backend, FilesystemArtifactBackend) and Path(record["uri"]).resolve() != self.backend._path(key):
+                    return {**result, "status": "unverified", "reason": "Recorded artifact URI differs from configured filesystem path"}
+                if isinstance(self.backend, S3ArtifactBackend):
+                    prefix = self.backend.prefix.strip("/")
+                    if prefix and not key.startswith(prefix + "/"):
+                        return {**result, "status": "unverified", "reason": "Recorded key differs from configured S3 prefix"}
+                    if record["uri"] != self.backend._uri(key):
+                        return {**result, "status": "unverified", "reason": "Recorded URI differs from configured S3 destination"}
+                fingerprint = getattr(self.backend, "fingerprint", None)
+                if not callable(fingerprint):
+                    return {**result, "status": "unverified", "reason": "Backend has no integrity capability"}
+                observed = fingerprint(key)
+                verified_status = "verified"
+        except FileNotFoundError:
+            return {**result, "status": "missing", "reason": "Artifact bytes not found"}
+        except Exception as exc:
+            response = getattr(exc, "response", {})
+            if isinstance(response, dict) and str(response.get("Error", {}).get("Code")) in {"404", "NoSuchKey", "NotFound"}:
+                return {**result, "status": "missing", "reason": "Artifact object not found"}
+            return {**result, "status": "unverified", "reason": type(exc).__name__ + ": " + str(exc)}
+        result["observed_sha256"] = observed["sha256"]
+        result["observed_size_bytes"] = observed["size_bytes"]
+        if not result["expected_sha256"]:
+            return {**result, "status": "unverified", "reason": "Legacy artifact has no expected checksum"}
+        if observed["sha256"] != result["expected_sha256"] or (
+            result["expected_size_bytes"] is not None and observed["size_bytes"] != result["expected_size_bytes"]
+        ):
+            return {**result, "status": "corrupt"}
+        return {**result, "status": verified_status, "integrity": "verified"}
 
     def store_file(
         self,
@@ -388,12 +533,7 @@ def get_artifact_store(profile: dict[str, Any] | None = None) -> ArtifactStore:
     """Build the configured artifact store."""
     cfg = get_config()
     storage_cfg = (profile or {}).get("storage") or {}
-    db_name = (
-        storage_cfg.get("artifacts_mongodb_db")
-        or storage_cfg.get("mongodb_results_db")
-        or getattr(cfg, "artifacts_db_name", "researcher_artifacts")
-    )
-    collection_name = storage_cfg.get("artifacts_collection") or getattr(cfg, "artifacts_collection", "artifacts")
+    db_name, collection_name = _metadata_scope(cfg, storage_cfg)
     metadata_store = MongoArtifactMetadataStore(
         mongo_url=cfg.mongo_url,
         db_name=db_name,
@@ -463,7 +603,7 @@ def _artifact_record(
     tags: list[str],
     extra: dict[str, Any],
 ) -> dict[str, Any]:
-    return {
+    record = {
         "artifact_id": artifact_id,
         "artifact_type": artifact_type,
         "storage_backend": storage_backend,
@@ -482,8 +622,11 @@ def _artifact_record(
         "metadata": metadata,
         "tags": tags,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        **extra,
     }
+    conflicts = {key for key in extra if key in record and extra[key] != record[key]}
+    if conflicts:
+        raise ValueError(f"Artifact extra fields cannot overwrite framework-owned fields: {sorted(conflicts)}")
+    return {**record, **extra}
 
 
 def _s3_extra_args(path: Path) -> dict[str, Any]:
@@ -518,6 +661,58 @@ def _slug(value: str) -> str:
     return "_".join(part for part in normalized.split("_") if part) or "artifact"
 
 
+def _metadata_scope(cfg, storage_cfg):
+    return (
+        storage_cfg.get("artifacts_mongodb_db") or storage_cfg.get("mongodb_results_db") or getattr(cfg, "artifacts_db_name", "researcher_artifacts"),
+        storage_cfg.get("artifacts_collection") or getattr(cfg, "artifacts_collection", "artifacts"),
+    )
+
+
+def _destination_identity(backend, metadata_store):
+    """Stable hash of routing identity, without persisting connection secrets."""
+    if isinstance(backend, FilesystemArtifactBackend):
+        target = {"root": str(backend.root.resolve())}
+    elif isinstance(backend, S3ArtifactBackend):
+        target = {"bucket": backend.bucket, "prefix": backend.prefix, "endpoint": backend.endpoint_url}
+    else:
+        identity = getattr(backend, "storage_identity", None)
+        if not callable(identity):
+            raise ValueError("Durable custom artifact backend must declare storage_identity()")
+        target = identity()
+    if isinstance(metadata_store, MongoArtifactMetadataStore):
+        # Hash the address so no URI credentials become durable spool metadata.
+        registry = {"mongo": hashlib.sha256(metadata_store.mongo_url.encode()).hexdigest(),
+                    "db": metadata_store.db_name, "collection": metadata_store.collection_name}
+    else:
+        identity = getattr(metadata_store, "storage_identity", None)
+        if not callable(identity):
+            raise ValueError("Durable custom artifact metadata store must declare storage_identity()")
+        registry = identity()
+    return hashlib.sha256(json.dumps([backend.backend_name, target, registry], sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _resolve_record(artifact_id, canonical, spool, *, unavailable=False, fallback=None):
+    fallback = fallback or {}
+    # A completed canonical record supersedes the stale cached local spool
+    # URI. Preserve legacy payloads by returning a new view, not mutating refs.
+    if canonical and canonical.get("storage_backend") != "local_spool":
+        return {**canonical, "evidence_source": "canonical_metadata"}
+    if spool:
+        try:
+            local = spool.resolve(artifact_id, allow_receipt=unavailable)
+        except (OSError, ValueError, KeyError) as exc:
+            integrity = "missing" if isinstance(exc, FileNotFoundError) else "corrupt" if isinstance(exc, (ValueError, KeyError)) else "unverified"
+            return {**(canonical or fallback), "artifact_id": artifact_id, "uri": "", "integrity_status": integrity,
+                    "error": f"Local artifact evidence unavailable: {exc}"}
+        if local:
+            return {**local, "evidence_source": local.get("evidence_source", "local_spool")}
+    # A known registry miss (e.g. explicitly deleted) must not be revived from
+    # a completed receipt. Keep any cached reference only as diagnostics.
+    return {**(canonical or fallback), "artifact_id": artifact_id, "uri": "",
+            "cached_uri": (canonical or fallback).get("uri"),
+            "error": "Artifact metadata unavailable or missing; cached URI unverified"}
+
+
 class ArtifactCatalog:
     """Read metadata for an explorer record without creating a blob backend."""
 
@@ -525,44 +720,42 @@ class ArtifactCatalog:
     def records(profile, refs, proposal_name):
         cfg = get_config()
         storage_cfg = profile.get("storage") or {}
+        db_name, collection_name = _metadata_scope(cfg, storage_cfg)
+        spool = ArtifactSpool(dev_path("artifact_spool", str(profile.get("name") or "default")))
         try:
-            store = MongoArtifactMetadataStore(
-                mongo_url=cfg.mongo_url,
-                db_name=storage_cfg.get("artifacts_mongodb_db") or getattr(cfg, "artifacts_db_name", "researcher_artifacts"),
-                collection_name=storage_cfg.get("artifacts_collection") or getattr(cfg, "artifacts_collection", "artifacts"),
-            )
-        except Exception as exc:
-            return [{"error": str(exc)}]
-
+            store = MongoArtifactMetadataStore(mongo_url=cfg.mongo_url, db_name=db_name, collection_name=collection_name)
+        except Exception:
+            store = None
         try:
-            return ArtifactCatalog._lookup(store, profile, refs, proposal_name)
+            return ArtifactCatalog._lookup(store, profile, refs, proposal_name, spool=spool)
         finally:
-            store.close()
+            if store is not None:
+                store.close()
 
     @staticmethod
-    def _lookup(store, profile, refs, proposal_name):
-        artifact_ids = [
-            str(ref.get("artifact_id") or "")
-            for ref in refs
-            if isinstance(ref, dict) and ref.get("artifact_id")
-        ]
-
+    def _lookup(store, profile, refs, proposal_name, *, spool=None):
+        refs_by_id = {str(ref["artifact_id"]): dict(ref) for ref in refs if isinstance(ref, dict) and ref.get("artifact_id")}
+        artifact_ids = list(refs_by_id)
         records: list[dict[str, Any]] = []
-        for artifact_id in artifact_ids:
+        for artifact_id, ref in refs_by_id.items():
+            unavailable = store is None
             try:
-                record = store.get(artifact_id)
-            except Exception as exc:
-                records.append({"artifact_id": artifact_id, "error": str(exc)})
+                canonical = store.get(artifact_id) if store is not None else None
+            except Exception:
+                canonical = None
+                unavailable = True
+            if canonical and canonical.get("profile_name") != profile["name"]:
                 continue
-            if record and record.get("profile_name")==profile["name"]:
+            record = _resolve_record(artifact_id, canonical, spool, unavailable=unavailable, fallback=ref)
+            if record.get("profile_name") in (None, "", profile["name"]):
                 records.append(record)
 
-        if proposal_name:
+        if proposal_name and store is not None:
             try:
                 for record in store.find({"profile_name":profile["name"],"proposal_name":proposal_name}, limit=200):
                     artifact_id = str(record.get("artifact_id") or "")
                     if record.get("profile_name")==profile["name"] and artifact_id and artifact_id not in artifact_ids:
-                        records.append(record)
+                        records.append(_resolve_record(artifact_id, record, spool))
                         artifact_ids.append(artifact_id)
             except Exception as exc:
                 records.append({"proposal_name": proposal_name, "error": str(exc)})

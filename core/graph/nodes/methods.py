@@ -63,7 +63,13 @@ def _check(code, name, signatures, header):
             if target not in signatures:
                 raise ValueError(f"Unknown helper {target}")
             if not any(isinstance(a, ast.Starred) for a in call.args) and all(k.arg for k in call.keywords):
-                signatures[target].bind(*call.args, **{k.arg: k.value for k in call.keywords})
+                try:
+                    signatures[target].bind(*call.args, **{k.arg: k.value for k in call.keywords})
+                except TypeError as exc:
+                    raise ValueError(
+                        f"{name} line {call.lineno}: expected self.{target}{signatures[target]}, "
+                        f"got {ast.unparse(call)}: {exc}"
+                    ) from exc
     table = symtable.symtable(header + "\n" + code, "<method>", "exec")
     allowed = set(dir(builtins)) | set(table.get_identifiers())
     pending = table.get_children()

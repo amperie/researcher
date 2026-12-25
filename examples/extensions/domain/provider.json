@@ -1,0 +1,8 @@
+{
+  "api": "researcher/1",
+  "version": "1.0",
+  "command": ["{python}", "worker.py"],
+  "methods": ["catalog", "profile", "execute_experiment", "build_memory_records"],
+  "recovery_policy": "reconcile",
+  "timeout": 10
+}

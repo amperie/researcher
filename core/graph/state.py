@@ -15,6 +15,21 @@ class ResearchState(TypedDict, total=False):
     # -------------------------------------------------------------------------
     # Input / control
     # -------------------------------------------------------------------------
+    extensions: dict[str, dict]
+    extension_metadata: dict[str, dict]
+    completed_stages: list[str]
+    resume_completed_stages: list[str]
+    stage_visits: dict[str, int]
+    checkpoint_run_id: str
+    checkpoint_parent_run_id: str
+    checkpoint_origin_run_id: str
+    checkpoint_stage_attempt_id: str
+    reproducibility_manifest: dict
+    """Framework-owned versioned input and observation evidence."""
+    trial_reproducibility: list[dict]
+    """Parallel framework ledger; provider experiment result dictionaries are unchanged."""
+    pipeline_outcome: dict
+    """Framework-owned lifecycle projection: last executed stage, status and reason."""
     scientific_state: dict
     """Human-readable, structured scientific state for opt-in profiles."""
     research_mode: str

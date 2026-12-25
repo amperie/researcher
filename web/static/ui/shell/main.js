@@ -1,3 +1,4 @@
+import "./json-display.js";
 import { objectIcon } from "../design-system/primitives.js";
 import { api, sameScope } from "../api/client.js";
 import { createTools } from "../diagnostics/tools.js";

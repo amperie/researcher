@@ -1,3 +1,4 @@
+import "./json-display.js";
 import { objectIcon } from "../design-system/primitives.js";
 /** A common, scoped workspace. Renderers are purely declarative; this shell
  * owns route state, source requests, cancellation, navigation and tool gates.

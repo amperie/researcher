@@ -1,8 +1,8 @@
 // Shared by both Explorer pages. Keep the original text, including whitespace.
 (() => {
   const tokens = /"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\b(?:true|false|null)\b/g;
-  const rendered = new WeakMap();
-  function highlight(pre, source, knownJson = false) {
+  const rendered = new WeakMap<HTMLPreElement, string>();
+  function highlight(pre: HTMLPreElement, source: string, knownJson = false) {
     if (rendered.get(pre) === source && pre.querySelector(".json-token")) return;
     if (!knownJson) {
       if (!/^\s*[[{]/.test(source)) return;
@@ -16,7 +16,7 @@
       const word = match[0];
       end = match.index + word.length;
       const kind = word.startsWith('"') ? (/^\s*:/.test(source.slice(end, end + 128)) ? "key" : "string")
-        : /[-\d]/.test(word[0]) ? "number" : "literal";
+        : /[-\d]/.test(word.charAt(0)) ? "number" : "literal";
       token.className = "json-token json-" + kind;
       token.textContent = word;
       fragment.append(token);
@@ -26,8 +26,8 @@
     rendered.set(pre, source);
     pre.replaceChildren(fragment);
   }
-  const editors = new WeakMap();
-  function preview(control) {
+  const editors = new WeakMap<HTMLTextAreaElement, HTMLDetailsElement>();
+  function preview(control: HTMLTextAreaElement) {
     let panel = editors.get(control);
     if (!panel) {
       panel = document.createElement("details");
@@ -38,23 +38,23 @@
       (control.closest("label") || control).after(panel);
       editors.set(control, panel);
       control.addEventListener("input", () => preview(control));
-      panel.addEventListener("toggle", () => { if (panel.open) preview(control); });
+      panel.addEventListener("toggle", () => { if (panel?.open) preview(control); });
     }
-    const pre = panel.lastElementChild;
+    const pre = panel.querySelector("pre")!;
     try {
       JSON.parse(control.value);
       if (pre.textContent !== control.value) pre.textContent = control.value;
       highlight(pre, control.value, true);
     } catch (error) {
-      pre.textContent = control.value.trim() ? String(error.message) : "Enter JSON to preview it.";
+      pre.textContent = control.value.trim() ? error instanceof Error ? error.message : "Invalid JSON" : "Enter JSON to preview it.";
     }
   }
-  function scan(element) {
+  function scan(element: Node) {
     if (!(element instanceof Element) || element.closest(".json-token")) return;
     const selector = "pre, textarea[data-json-editor], #proposalSeedTemplate";
     for (const item of element.matches(selector) ? [element] : element.querySelectorAll(selector)) {
       if (item instanceof HTMLTextAreaElement) preview(item);
-      else highlight(item, item.textContent, item.getAttribute("aria-label") === "JSON preview");
+      else if (item instanceof HTMLPreElement) highlight(item, item.textContent ?? "", item.getAttribute("aria-label") === "JSON preview");
     }
   }
   scan(document.body);

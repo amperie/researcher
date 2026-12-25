@@ -43,6 +43,7 @@ test("detail retry preserves historical state pane",async({page})=>{
   await expect(page.getByRole("button",{name:"Retry selected run"})).toBeVisible();
   fail=false;await page.getByRole("button",{name:"Retry selected run"}).click();
   await loaded(page);
+  await page.getByRole("dialog",{name:"Saved state"}).getByRole("button",{name:"Raw JSON",exact:true}).click();
   await expect(page.getByRole("dialog",{name:"Saved state"}).locator("pre")).toContainText('"weight": 9');
 });
 

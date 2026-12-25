@@ -8,7 +8,7 @@ import { ApiError, type api as HostApi } from "../api/client.js";
 import { copyText } from "./composers.js";
 import { recordInspector } from "./record.js";
 import { archiveAskPanel, systemPanel } from "./management.js";
-import { artifactPanel, button, changesPanel, el, jsonPanel, note, selectedStage, stageEvidencePanel, statePanel } from "./evidence.js";
+import { artifactPanel, button, changesPanel, el, jsonPanel, note, selectedStage, rawJSON, downloadJSON, stageEvidencePanel, statePanel } from "./evidence.js";
 
 export interface ToolContext {
   request: ResourceRequest;
@@ -216,7 +216,7 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
           readable.setAttribute("aria-pressed", String(!asJson));
           raw.setAttribute("aria-pressed", String(asJson));
           content.replaceChildren();
-          if (asJson) { content.append(jsonPanel(step, "stage-record")); return; }
+          if (asJson) { content.append(button("Download JSON", () => downloadJSON(step, "stage-record")), rawJSON(step)); return; }
           for (const [field, label] of [["decision","Decision"],["prompt","Prompt"],["output","Output"]] as const) {
             if (step[field] !== undefined) content.append(el("h4",label),stageEvidencePanel(step[field]));
           }

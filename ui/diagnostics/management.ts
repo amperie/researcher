@@ -1,3 +1,4 @@
+import { needsReader, readerPanel } from "../design-system/reader.js";
 /** Existing system and archive services, invoked only from host-owned UI controls. */
 import type { ArchiveAnswer, DeviceInventory, JsonMap, OrphanDeletion, OrphanScan } from "../contracts/management.js";
 import type { ResourceScope, ResourceLink, WorkflowSelection } from "../contracts/host.js";
@@ -23,7 +24,11 @@ function valueText(value: unknown): string {
 }
 function values(entries: [string, unknown][]): HTMLElement {
   const dl = el("dl", undefined, "ui-tool-fields");
-  for (const [key, val] of entries) dl.append(el("dt", key), el("dd", valueText(val)));
+  for (const [key, val] of entries) {
+    const body = el("dd");
+    body.append(needsReader(val) ? readerPanel(val) : valueText(val));
+    dl.append(el("dt", key), body);
+  }
   return dl;
 }
 function details(label: string, data: unknown): HTMLElement {

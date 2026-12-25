@@ -1,3 +1,4 @@
+import { needsReader, readerPanel } from "../design-system/reader.js";
 import { el, button, note, object, jsonPanel } from "./evidence.js";
 import { asList, asString } from "./composers.js";
 const countLabels = [
@@ -18,8 +19,11 @@ function valueText(value) {
 }
 function values(entries) {
     const dl = el("dl", undefined, "ui-tool-fields");
-    for (const [key, val] of entries)
-        dl.append(el("dt", key), el("dd", valueText(val)));
+    for (const [key, val] of entries) {
+        const body = el("dd");
+        body.append(needsReader(val) ? readerPanel(val) : valueText(val));
+        dl.append(el("dt", key), body);
+    }
     return dl;
 }
 function details(label, data) {

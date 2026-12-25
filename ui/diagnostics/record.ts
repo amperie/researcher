@@ -1,3 +1,4 @@
+import { needsReader, readerPanel } from "../design-system/reader.js";
 /** Saved record inspector backed by existing typed host operations. */
 import { withIcon } from "../design-system/primitives.js";
 import type { JsonMap, RecordBundle } from "../contracts/management.js";
@@ -10,7 +11,11 @@ function text(value: unknown): string {
 }
 function fields(values: [string, unknown][]): HTMLElement {
   const dl = el("dl", undefined, "ui-tool-fields");
-  for (const [label, value] of values) dl.append(el("dt", label), el("dd", text(value)));
+  for (const [label, value] of values) {
+    const body = el("dd");
+    body.append(needsReader(value) ? readerPanel(value) : text(value));
+    dl.append(el("dt", label), body);
+  }
   return dl;
 }
 function externalLink(value: unknown, label: string): HTMLAnchorElement | null {
@@ -64,8 +69,7 @@ function summaryView(data: RecordBundle): HTMLElement {
   if (tracking) root.append(tracking);
   for (const item of asList(run.text_panels)) {
     const details = el("details", undefined, "ui-tool-change");
-    const title = asString(item.title, "Saved details"), preview = el("pre", text(item.body), "ui-json-pre");
-    preview.tabIndex = 0; preview.setAttribute("aria-label", title + " text");
+    const title = asString(item.title, "Saved details"), preview = readerPanel(item.body);
     details.append(el("summary", title), preview);
     root.append(details);
   }

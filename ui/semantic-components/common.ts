@@ -1,3 +1,4 @@
+import { needsReader, readerPanel } from "../design-system/reader.js";
 import { el, append, button, badge, note, formatLabel } from "../design-system/primitives.js";
 import type { SemanticAction, SemanticComparison, SemanticEvidenceRefs } from "../contracts/generated.js";
 import type { ComponentContext } from "../presentation/types.js";
@@ -5,7 +6,7 @@ import type { ComponentContext } from "../presentation/types.js";
 export { el, append, button, badge, note, formatLabel };
 
 export const block=()=>el("div","semantic-stack");
-export const prose=(value:string)=>el("p","semantic-prose",value);
+export const prose=(value:string)=>needsReader(value) ? readerPanel(value) : el("p","semantic-prose",value);
 export const muted=(value:string)=>el("p","semantic-muted",value);
 export function listText(values:string[]):HTMLElement{
   const ul=el("ul","semantic-list");

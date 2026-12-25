@@ -4,7 +4,7 @@ import { ApiError } from "../api/client.js";
 import { copyText } from "./composers.js";
 import { recordInspector } from "./record.js";
 import { archiveAskPanel, systemPanel } from "./management.js";
-import { artifactPanel, button, changesPanel, el, jsonPanel, note, selectedStage, stageEvidencePanel, statePanel } from "./evidence.js";
+import { artifactPanel, button, changesPanel, el, jsonPanel, note, selectedStage, rawJSON, downloadJSON, stageEvidencePanel, statePanel } from "./evidence.js";
 function sameScope(a, b) {
     return a.source === b.source && a.namespace === b.namespace && a.key === b.key
         && a.profile === b.profile && a.id === b.id && a.legacy_id === b.legacy_id;
@@ -206,7 +206,7 @@ export function createTools(dialog, api, callbacks) {
                     raw.setAttribute("aria-pressed", String(asJson));
                     content.replaceChildren();
                     if (asJson) {
-                        content.append(jsonPanel(step, "stage-record"));
+                        content.append(button("Download JSON", () => downloadJSON(step, "stage-record")), rawJSON(step));
                         return;
                     }
                     for (const [field, label] of [["decision", "Decision"], ["prompt", "Prompt"], ["output", "Output"]]) {

@@ -1,3 +1,4 @@
+import { readerPanel } from "../design-system/reader.js";
 import { withIcon } from "../design-system/primitives.js";
 import type { SemanticGraph, SemanticTimeline, SemanticEvidenceList, SemanticArtifactList, SemanticResourceList, SemanticDiagnostics } from "../contracts/generated.js";
 import type { ComponentContext } from "../presentation/types.js";
@@ -167,8 +168,7 @@ export function renderDiagnostics(m:SemanticDiagnostics,ctx:ComponentContext):HT
       const disclosure=el("details","semantic-disclosure");
       disclosure.append(el("summary","",item.label));
       // Values are inert text. Never recurse into data for links/actions.
-      const raw=typeof item.value==="string"?item.value:JSON.stringify(item.value,null,2)??"Not recorded";
-      disclosure.append(el("pre","semantic-diagnostic",raw));
+      disclosure.append(readerPanel(item.value));
       root.append(disclosure);
     }
   }

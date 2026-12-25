@@ -1,3 +1,5 @@
+import { readerPanel } from "../design-system/reader.js";
+export { stageEvidencePanel } from "../design-system/reader.js";
 /** Host-only evidence views. Never interpret saved strings as markup or URLs. */
 import type { ResourceResponse } from "../contracts/host.js";
 
@@ -75,37 +77,9 @@ export function downloadJSON(value: unknown, label: string): void {
   }
 }
 
-export function stageEvidencePanel(value: unknown, label = "", depth = 0): HTMLElement {
-  if (value === null || typeof value !== "object") {
-    const source = typeof value === "string" ? value : json(value);
-    const content = el(/code|source_code|log|traceback/i.test(label) ? "pre" : "div",
-      source.length > 650 ? source.slice(0, 650) : source, "ui-evidence-prose");
-    if (source.length <= 650) return content;
-    const rest = el("details");
-    rest.append(el("summary", "Show full text"));
-    rest.addEventListener("toggle", () => {
-      content.textContent = rest.open ? source : source.slice(0, 650);
-    });
-    const block = el("div");
-    block.append(content, rest);
-    return block;
-  }
-  if (depth >= 5) return rawJSON(value);
-  const entries = Object.entries(value);
-  if (!entries.length) return el("span", Array.isArray(value) ? "[]" : "{}");
-  const list = el("dl", undefined, "ui-readable-fields");
-  for (const [key, item] of entries.slice(0, 40)) {
-    const title = Array.isArray(value) ? String(Number(key) + 1) : key.replace(/_/g, " ");
-    const body = el("dd");
-    body.append(stageEvidencePanel(item, key, depth + 1));
-    list.append(el("dt", title), body);
-  }
-  if (entries.length > 40) list.append(el("dd", "Showing the first 40 entries. Raw JSON contains the complete record."));
-  return list;
-}
 export function jsonPanel(value: unknown, label: string): HTMLElement {
   const panel = el("section", undefined, "ui-tool-panel");
-  panel.append(button("Download JSON", () => downloadJSON(value, label)), rawJSON(value));
+  panel.append(button("Download JSON", () => downloadJSON(value, label)), readerPanel(value));
   return panel;
 }
 
@@ -136,7 +110,10 @@ function predictionCard(value: unknown, index: number): HTMLElement {
   }
   item.append(fields);
   const original = el("details");
-  original.append(el("summary", "Original prediction"), rawJSON(value, 12_000));
+  original.append(el("summary", "Original prediction"));
+  original.addEventListener("toggle", () => {
+    if (original.open && original.childElementCount === 1) original.append(readerPanel(value));
+  });
   item.append(original);
   return item;
 }
@@ -197,7 +174,10 @@ function predictionPanel(value: unknown, label: string): HTMLElement {
     summary, results, pageNav);
   // Full original payload is inspectable, including unrecognized columns.
   const original = el("details");
-  original.append(el("summary", "Original prediction JSON"), rawJSON(value));
+  original.append(el("summary", "Original prediction"));
+  original.addEventListener("toggle", () => {
+    if (original.open && original.childElementCount === 1) original.append(readerPanel(value));
+  });
   panel.append(original);
   refresh();
   return panel;
@@ -272,7 +252,7 @@ export function statePanel(detail: Record<string, unknown>, stages: SelectedStag
   const jobRequest = object(detail.job).request;
   if (jobRequest !== undefined) {
     const details = el("details");
-    details.append(el("summary", "Current job settings"), rawJSON(jobRequest));
+    details.append(el("summary", "Current job settings"), readerPanel(jobRequest));
     panel.append(details);
   }
   const state = snapshot(stages.current);
@@ -317,8 +297,8 @@ export function changesPanel(stages: SelectedStage): HTMLElement {
     // Build potentially bulky before/after previews only when disclosed.
     details.addEventListener("toggle", () => {
       if (details.open && details.childElementCount === 1) {
-        details.append(el("h4", "Before"), capturedBefore ? rawJSON(before[key]) : note("Not captured"),
-          el("h4", "After"), capturedAfter ? rawJSON(after[key]) : note("Not captured"));
+        details.append(el("h4", "Before"), capturedBefore ? readerPanel(before[key]) : note("Not captured"),
+          el("h4", "After"), capturedAfter ? readerPanel(after[key]) : note("Not captured"));
       }
     });
     panel.append(details);

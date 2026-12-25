@@ -30,6 +30,7 @@ test("clean-room provider integrates without framework-specific code and keeps l
   await open.click();
   const modal=page.getByRole("dialog");
   await expect(modal.getByText(/Six paired PM2.5 readings/i).first()).toBeVisible();
+  await modal.getByRole("button",{name:"Raw JSON",exact:true}).click();
   await expect(modal.locator("pre")).toContainText("obs-06");
   await page.keyboard.press("Escape");
   await expect(open).toBeFocused();

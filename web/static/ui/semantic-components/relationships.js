@@ -1,3 +1,4 @@
+import { readerPanel } from "../design-system/reader.js";
 import { withIcon } from "../design-system/primitives.js";
 import { el, append, button, badge, block, prose, muted, tableWrap, rowHeader, cell, evidenceLinks, itemControl, availabilityText, formatLabel } from "./common.js";
 const NS = "http://www.w3.org/2000/svg";
@@ -204,8 +205,7 @@ export function renderDiagnostics(m, ctx) {
             const disclosure = el("details", "semantic-disclosure");
             disclosure.append(el("summary", "", item.label));
             // Values are inert text. Never recurse into data for links/actions.
-            const raw = typeof item.value === "string" ? item.value : JSON.stringify(item.value, null, 2) ?? "Not recorded";
-            disclosure.append(el("pre", "semantic-diagnostic", raw));
+            disclosure.append(readerPanel(item.value));
             root.append(disclosure);
         }
     }

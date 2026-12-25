@@ -1,7 +1,8 @@
+import { needsReader, readerPanel } from "../design-system/reader.js";
 import { el, append, button, badge, note, formatLabel } from "../design-system/primitives.js";
 export { el, append, button, badge, note, formatLabel };
 export const block = () => el("div", "semantic-stack");
-export const prose = (value) => el("p", "semantic-prose", value);
+export const prose = (value) => needsReader(value) ? readerPanel(value) : el("p", "semantic-prose", value);
 export const muted = (value) => el("p", "semantic-muted", value);
 export function listText(values) {
     const ul = el("ul", "semantic-list");

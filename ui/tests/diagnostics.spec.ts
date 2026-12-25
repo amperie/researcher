@@ -81,6 +81,7 @@ test("original, state and changed snapshots retain captured fields", async ({ pa
   await page.getByRole("button", { name: "Open state" }).click();
   let dialog = page.getByRole("dialog", { name: "Saved state" });
   await expect(dialog.getByText(/current original evidence/i)).toBeVisible();
+  await dialog.getByRole("button",{name:"Raw JSON",exact:true}).click();
   await expect(dialog.locator("pre")).toContainText('"weight": 9');
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Open changes" }).click();
@@ -88,11 +89,12 @@ test("original, state and changed snapshots retain captured fields", async ({ pa
   await expect(dialog.getByText(/Compared with Reference measurement/)).toBeVisible();
   await dialog.getByText("Changed · weight", { exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Before" })).toBeVisible();
-  await expect(dialog.locator("pre").first()).toHaveText("8");
-  await expect(dialog.locator("pre").last()).toHaveText("9");
+  await expect(dialog.locator(".ui-evidence-prose:visible").first()).toHaveText("8");
+  await expect(dialog.locator(".ui-evidence-prose:visible").last()).toHaveText("9");
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Open original" }).click();
   dialog = page.getByRole("dialog", { name: "Original evidence" });
+  await dialog.getByRole("button",{name:"Raw JSON",exact:true}).click();
   await expect(dialog.locator("pre")).toContainText("Reference measurement");
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Changed stage" }).click();
@@ -136,6 +138,7 @@ test("late artifact result after close cannot overwrite reopened modal", async (
     resolve([{ id: "STALE-RESULT", question: "must not render", correct: false }]);
   });
   const dialog = page.getByRole("dialog", { name: "Original evidence" });
+  await dialog.getByRole("button",{name:"Raw JSON",exact:true}).click();
   await expect(dialog.locator("pre")).toContainText("Reference measurement");
   await expect(dialog.getByText("must not render")).toHaveCount(0);
 });
@@ -162,4 +165,21 @@ test("visible metric can open declared evidence even without a list section; hid
     void setup.tools.openArtifact(setup.file.ref, setup.file.label, setup.file.kind, context);
   });
   await expect(page.getByRole("dialog").getByText(/not declared by the selected presentation/)).toBeVisible();
+});
+
+test("readable diagnostic values preserve the complete original when switching or copying", async ({page}) => {
+  await mount(page);
+  await page.getByRole("button", {name:"Open state"}).click();
+  const panel = page.getByRole("dialog").locator(".ui-reader").filter({hasText:"weight"}).first();
+  await expect(panel.getByRole("button",{name:"Readable"})).toHaveAttribute("aria-pressed","true");
+  await expect(panel.getByText("weight",{exact:true})).toBeVisible();
+  await panel.getByRole("button",{name:"Raw JSON"}).click();
+  const original = await panel.locator("pre").textContent();
+  const copied = page.evaluate(() => new Promise<string>(resolve => {
+    document.addEventListener("copy", () => resolve((document.activeElement as HTMLTextAreaElement).value), {once:true});
+  }));
+  await panel.getByRole("button",{name:"Copy original"}).click();
+  expect(await copied).toBe(original);
+  await panel.getByRole("button",{name:"Readable"}).click();
+  await expect(panel.getByText("weight",{exact:true})).toBeVisible();
 });

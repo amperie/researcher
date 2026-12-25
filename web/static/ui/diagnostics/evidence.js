@@ -68,20 +68,36 @@ export function downloadJSON(value, label) {
         window.setTimeout(() => URL.revokeObjectURL(url), 2_000);
     }
 }
-export function stageEvidencePanel(value) {
-    const fields = object(value);
-    if (typeof value === "string")
-        return el("pre", value, "ui-stage-text");
-    if (!Object.keys(fields).length)
-        return rawJSON(value);
-    const panel = el("div");
-    for (const [key, item] of Object.entries(fields)) {
-        const field = el("details");
-        field.open = typeof item === "string" && item.length < 3200;
-        field.append(el("summary", key.replace(/_/g, " ")), typeof item === "string" ? el("pre", item, "ui-stage-text") : rawJSON(item));
-        panel.append(field);
+export function stageEvidencePanel(value, label = "", depth = 0) {
+    if (value === null || typeof value !== "object") {
+        const source = typeof value === "string" ? value : json(value);
+        const content = el(/code|source_code|log|traceback/i.test(label) ? "pre" : "div", source.length > 650 ? source.slice(0, 650) : source, "ui-evidence-prose");
+        if (source.length <= 650)
+            return content;
+        const rest = el("details");
+        rest.append(el("summary", "Show full text"));
+        rest.addEventListener("toggle", () => {
+            content.textContent = rest.open ? source : source.slice(0, 650);
+        });
+        const block = el("div");
+        block.append(content, rest);
+        return block;
     }
-    return panel;
+    if (depth >= 5)
+        return rawJSON(value);
+    const entries = Object.entries(value);
+    if (!entries.length)
+        return el("span", Array.isArray(value) ? "[]" : "{}");
+    const list = el("dl", undefined, "ui-readable-fields");
+    for (const [key, item] of entries.slice(0, 40)) {
+        const title = Array.isArray(value) ? String(Number(key) + 1) : key.replace(/_/g, " ");
+        const body = el("dd");
+        body.append(stageEvidencePanel(item, key, depth + 1));
+        list.append(el("dt", title), body);
+    }
+    if (entries.length > 40)
+        list.append(el("dd", "Showing the first 40 entries. Raw JSON contains the complete record."));
+    return list;
 }
 export function jsonPanel(value, label) {
     const panel = el("section", undefined, "ui-tool-panel");

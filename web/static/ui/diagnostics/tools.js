@@ -1,6 +1,7 @@
 import { objectIcon } from "../design-system/primitives.js";
 import { compilePlan, reachableEvidence } from "../presentation/plan.js";
 import { ApiError } from "../api/client.js";
+import { copyText } from "./composers.js";
 import { recordInspector } from "./record.js";
 import { archiveAskPanel, systemPanel } from "./management.js";
 import { artifactPanel, button, changesPanel, el, jsonPanel, note, selectedStage, stageEvidencePanel, statePanel } from "./evidence.js";
@@ -189,13 +190,39 @@ export function createTools(dialog, api, callbacks) {
                 body.append(title);
                 if (typeof step.summary === "string")
                     body.append(note(step.summary));
-                for (const [field, label] of [["prompt", "Prompt"], ["output", "Output"], ["decision", "Decision"]]) {
-                    if (step[field] !== undefined)
-                        body.append(el("h4", label), stageEvidencePanel(step[field]));
+                const controls = el("div", undefined, "ui-tool-controls");
+                const content = el("div");
+                const feedback = el("span");
+                feedback.setAttribute("role", "status");
+                const readable = button("Readable", () => show(false));
+                const raw = button("Raw JSON", () => show(true));
+                const copy = button("Copy original", async () => {
+                    feedback.textContent = await copyText(JSON.stringify(step, null, 2), body)
+                        ? "Copied stage record" : "Copy unavailable. Use Download JSON.";
+                });
+                controls.append(readable, raw, copy, feedback);
+                function show(asJson) {
+                    readable.setAttribute("aria-pressed", String(!asJson));
+                    raw.setAttribute("aria-pressed", String(asJson));
+                    content.replaceChildren();
+                    if (asJson) {
+                        content.append(jsonPanel(step, "stage-record"));
+                        return;
+                    }
+                    for (const [field, label] of [["decision", "Decision"], ["prompt", "Prompt"], ["output", "Output"]]) {
+                        if (step[field] !== undefined)
+                            content.append(el("h4", label), stageEvidencePanel(step[field]));
+                    }
+                    const full = el("details");
+                    full.append(el("summary", "Complete stage record"));
+                    full.addEventListener("toggle", () => {
+                        if (full.open && full.childElementCount === 1)
+                            full.append(stageEvidencePanel(step));
+                    });
+                    content.append(full);
                 }
-                const full = el("details");
-                full.append(el("summary", "Complete stage record"), jsonPanel(step, "stage-record"));
-                body.append(full);
+                body.append(controls, content);
+                show(false);
                 return;
             }
             body.append(mode === "state" ? statePanel(original.detail, stages) : changesPanel(stages));

@@ -68,6 +68,8 @@ def call_external_task(
     cancel_requested: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     env = os.environ.copy()
+    # A different interpreter must locate its own standard library.
+    env.pop("PYTHONHOME", None)
     pythonpath = build_pythonpath(
         list(pythonpath_entries or []),
         existing_pythonpath=env.get("PYTHONPATH", ""),

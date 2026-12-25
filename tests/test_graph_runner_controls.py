@@ -261,3 +261,24 @@ def test_ray_revision_does_not_compare_controller_and_remote_clocks(spec, actor_
     state = control.sync_remote(attempt, remote)
     assert state["record"]["status"] == "succeeded"
     assert execution.read_task_result(state["record"]) == {"ok": True}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows atomic file replacement")
+def test_control_read_survives_transient_sharing_violation(tmp_path, monkeypatch):
+    from core.plugins.runner_control import JobControl
+    from researcher.storage import FileStore
+
+    control = JobControl(tmp_path)
+    control.path.write_text('{"attempt_id": "verified"}')
+    read = FileStore.load
+    calls = []
+
+    def transient(path):
+        calls.append(path)
+        if len(calls) == 1:
+            raise PermissionError("sharing violation")
+        return read(path)
+
+    monkeypatch.setattr(FileStore, "load", transient)
+    assert control.load() == {"attempt_id": "verified"}
+    assert calls == [control.path, control.path]

@@ -316,7 +316,10 @@ def _run_tests(
     job_lineage: str | None = None,
 ) -> str:
     """Run tests and return combined stdout+stderr output."""
-    cmd = command_parts(test_runner) + [test_file, "-v", "--tb=short"]
+    runner = command_parts(test_runner)
+    if runtime_spec and runner[:3] == ["python", "-m", "pytest"]:
+        runner = command_parts(runtime_spec["python"]) + runner[1:]
+    cmd = runner + [test_file, "-v", "--tb=short"]
     log.debug("validate_node | Running: %s", cmd)
     if runtime_spec:
         job_key = Path(test_file).stem
@@ -334,7 +337,7 @@ def _run_tests(
                     "task_path": "core.plugins.framework_tasks.run_tests",
                     "payload": {
                         "cmd": cmd,
-                        "cmd_prefix": command_parts(test_runner),
+                        "cmd_prefix": runner,
                         "cmd_suffix": ["-v", "--tb=short"],
                         "test_path": test_name or Path(test_file).name,
                         "staged_files": {

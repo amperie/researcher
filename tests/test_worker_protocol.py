@@ -26,6 +26,7 @@ def test_worker_protocol(code, stdout, stderr, error, tmp_path, monkeypatch):
     monkeypatch.setattr(tasks.subprocess, "Popen", launch)
     monkeypatch.setattr(tasks.terminal_progress, "handle_progress_line", lambda s: s == "progress")
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(tmp_path.resolve()), "existing")))
+    monkeypatch.setenv("PYTHONHOME", "host-interpreter")
     log = Mock()
 
     def run():
@@ -46,6 +47,7 @@ def test_worker_protocol(code, stdout, stderr, error, tmp_path, monkeypatch):
     else:
         assert run() == {}
         assert log.info.call_count == 2
+    assert "PYTHONHOME" not in launch.call_args.kwargs["env"]
     assert launch.call_args.args[0][0] == str(python)
     assert launch.call_args.kwargs["env"]["PYTHONPATH"].split(os.pathsep) == [
         str(tmp_path.resolve()),
@@ -72,10 +74,10 @@ def test_validation_worker_contract(monkeypatch, tmp_path):
     task = Mock(return_value={"output": "1 passed"})
     monkeypatch.setattr(validate, "run_task", task)
     output = validate._run_tests(
-        str(runner) + " -m pytest",
+        "python -m pytest",
         "check.py",
         15,
-        runtime_spec={"python": "python"},
+        runtime_spec={"python": str(runner)},
         script_source="x=1",
         test_source="assert True",
     )

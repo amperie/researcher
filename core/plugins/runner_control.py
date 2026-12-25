@@ -97,7 +97,16 @@ class JobControl:
         self.path = self.root / CONTROL_FILE
 
     def load(self):
-        return FileStore.load(self.path) if self.path.exists() else None
+        if not self.path.exists():
+            return None
+        for attempt in range(4):
+            try:
+                return FileStore.load(self.path)
+            except PermissionError:
+                # Windows may briefly deny a read during atomic ledger replacement.
+                if os.name != "nt" or attempt == 3:
+                    raise
+                time.sleep(0.01)
 
     def _save(self, state):
         # Ledger is authoritative; status.json is the legacy projection. If the

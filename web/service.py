@@ -326,14 +326,15 @@ def get_run_bundle(profile_name: str, record_id: str) -> dict[str, Any]:
     if re.fullmatch(r"mongo-[a-f0-9]{24}-[os][A-Za-z0-9_-]*", record_id):
         from web import historical
         from core.graph.history import safe
-        doc, memory = historical.get(profile_name, record_id)
+        doc, memory, related = historical.get(profile_name, record_id, include_evidence=True)
+        related = safe(related)
         record = doc if memory else _synthetic_memory_record_from_result({"name": profile_name}, doc)
         record = safe({**record, "stored_record_id": record.get("record_id"),
                        "record_id": record_id, "read_only": True})
         return {"profile_name": profile_name,
                 "run": {"record": record, "summary": {"record_id": record_id},
-                        "text_panels": _run_text_panels(record, [])},
-                "backend": {"mongo": {"memory_record": record, "related_records": [], "artifacts": []}}}
+                        "text_panels": _run_text_panels(record, related)},
+                "backend": {"mongo": {"memory_record": record, "related_records": related, "artifacts": []}}}
     if profile_name == "Unassigned":
         rows = _unassigned(1, record_id)
         if not rows:

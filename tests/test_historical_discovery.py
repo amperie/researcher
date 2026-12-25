@@ -34,3 +34,23 @@ def test_read_without_profiles(monkeypatch):
                 assert record["content"]["metrics"] == {"accuracy": 0.75}
             with pytest.raises(KeyError):
                 historical.get("other", key)
+
+
+def test_historical_family_evidence_is_scoped(monkeypatch):
+    client = mongomock.MongoClient()
+    coll = client.researcher.old_memory
+    metadata = {"root_run_family_id": "one"}
+    anchor = {"domain": "old", "object_type": "pipeline_run", "metadata": metadata}
+    coll.insert_one({**anchor, "record_id": "run"})
+    for name, domain, family in [("included", "old", "one"), ("foreign", "other", "one"),
+                                 ("different", "old", "two")]:
+        coll.insert_one({"domain": domain, "object_type": "idea", "record_id": name,
+                         "metadata": {"root_run_family_id": family}})
+    monkeypatch.setenv("RESEARCHER_HISTORY_DATABASES", "researcher")
+    with patch.object(historical.pymongo, "MongoClient", return_value=client):
+        key = next(historical.rows("old", 10))["record_id"]
+        def evidence():
+            return service.get_run_bundle("old", key)["backend"]["mongo"]["related_records"]
+        assert [item["record_id"] for item in evidence()] == ["included"]
+        coll.insert_one({**anchor, "record_id": "ambiguous"})
+        assert evidence() == []

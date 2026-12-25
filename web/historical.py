@@ -58,7 +58,7 @@ def rows(profile, limit):
                                created_at=str(doc.get(date) or ""), source="historical_mongo")
 
 
-def get(profile, key):
+def get(profile, key, *, include_evidence=False):
     _, namespace, token = key.split("-", 2)
     try:
         if token.startswith("o") and ObjectId.is_valid(token[1:]):
@@ -76,6 +76,20 @@ def get(profile, key):
             if scope == namespace:
                 doc = collection.find_one({**_query(owner, profile), "_id": identifier}, {"_id": 0})
                 if doc:
-                    return doc, owner == "domain"
+                    if not include_evidence:
+                        return doc, owner == "domain"
+                    related = []
+                    metadata = doc.get("metadata") or {}
+                    family = metadata.get("root_run_family_id")
+                    if owner == "domain" and doc.get("object_type") == "pipeline_run" and isinstance(family, str) and family:
+                        query = {"domain": profile, "metadata.root_run_family_id": family,
+                                 "_researcher_projection.operation": {"$ne": "delete"}}
+                        anchors = collection.count_documents({**query, "object_type": "pipeline_run"}, limit=2)
+                        if anchors == 1:
+                            query["object_type"] = {"$in": ["research_summary", "idea", "refined_idea",
+                                "proposal", "implementation_plan", "implementation", "next_step"]}
+                            related = list(collection.find(query, {"_id": 0, "_researcher_projection": 0})
+                                           .sort([("created_at", 1), ("_id", 1)]).limit(250))
+                    return doc, owner == "domain", related
                 break
     raise KeyError(key)

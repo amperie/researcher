@@ -238,7 +238,7 @@ function branch(key, label, children, open) {
     return d;
 }
 function runIcon(entry) {
-    const kind = library.groups.has(entry.id) || entry.row.kind === "Research" ? "Campaign" : entry.row.kind;
+    const kind = (!entry.parent && library.groups.has(entry.id)) || entry.row.kind === "Research" ? "Campaign" : entry.row.kind;
     return objectIcon(kind);
 }
 function rowLink(entry, selectedId) {
@@ -251,8 +251,8 @@ function rowLink(entry, selectedId) {
     title.title = titleText(entry);
     const metadata = node("span", "ui-row-meta");
     const raw = entry.row.legacy;
-    const labels = { Study: "Standalone study", Archive: "Saved history", Plan: "Saved plan" };
-    const kindName = library.groups.has(entry.id) ? "Campaign" : Array.isArray(raw.external) && raw.external.length ? "External results" : labels[entry.row.kind] || entry.row.kind || sourceLabel(entry);
+    const labels = { Study: entry.parent ? "Run" : "Standalone study", Archive: "Saved history", Plan: "Saved plan" };
+    const kindName = !entry.parent && library.groups.has(entry.id) ? "Campaign" : Array.isArray(raw.external) && raw.external.length ? "External results" : labels[entry.row.kind] || entry.row.kind || sourceLabel(entry);
     const kind = node("span", undefined, kindName + (raw.number ? " " + raw.number : ""));
     const status = node("span", "ui-status", statusLabel(entry.row.status));
     status.dataset.tone = isLive(entry.row.status) ? "live" : isAttention(entry.row.status) ? "attention" : "recorded";
@@ -331,7 +331,7 @@ function renderLibrary() {
         function treeEntry(entry) {
             if (!retained.has(entry.id))
                 return undefined;
-            const trialNumber = (child) => Number(child.row.legacy.number) || Infinity;
+            const trialNumber = (child) => Number(child.row.legacy.number || /^Attempt\s+(\d+)\b/i.exec(titleText(child))?.[1]) || Infinity;
             const children = [...(library.groups.get(entry.id) || [])].sort((a, b) => trialNumber(a) - trialNumber(b))
                 .map(treeEntry).filter((n) => n !== undefined);
             if (!children.length)

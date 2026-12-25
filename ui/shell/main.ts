@@ -240,17 +240,22 @@ function rowLink(entry: LibraryEntry, selectedId?: string): HTMLAnchorElement {
   if(selectedId===entry.id)a.setAttribute("aria-current","page");
   const title=node("span","ui-row-title",titleText(entry));title.title=titleText(entry);
   const metadata=node("span","ui-row-meta");
-  const kind=node("span",undefined,string(entry.row.kind) || sourceLabel(entry));
+  const raw=entry.row.legacy;
+  const labels:Record<string,string>={Study:"Standalone study",Archive:"Saved history",Plan:"Saved plan"};
+  const kindName=library.groups.has(entry.id)?"Campaign":Array.isArray(raw.external)&&raw.external.length?"External results":labels[entry.row.kind] || entry.row.kind || sourceLabel(entry);
+  const kind=node("span",undefined,kindName+(raw.number?" "+raw.number:""));
   const status=node("span","ui-status",statusLabel(entry.row.status));
   status.dataset.tone=isLive(entry.row.status)?"live":isAttention(entry.row.status)?"attention":"recorded";
   kind.prepend(runIcon(entry));
-  metadata.append(kind,status);
+  const heading=node("span","ui-row-meta");
+  heading.append(kind);
   const profile=entryProfile(entry);
   if(profile)metadata.append(node("span",undefined,profile));
   // A visible provider origin disambiguates identical human titles/IDs.
   metadata.append(node("span",undefined,sourceLabel(entry)));
-  const date=dateLabel(string(entry.row.last));if(date)metadata.append(node("span",undefined,date));
-  a.append(title,metadata);
+  const date=dateLabel(string(entry.row.last));if(date)heading.append(node("span",undefined,date));
+  metadata.append(status);
+  a.append(heading,title,metadata);
   a.addEventListener("click",event=>{
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault(); void navigate(requestFor(entry),{push:true,focus:true});
@@ -297,11 +302,13 @@ function renderLibrary() {
   else {
     function treeEntry(entry: LibraryEntry): Node | undefined {
       if(!retained.has(entry.id))return undefined;
-      const children=(library.groups.get(entry.id)||[]).map(treeEntry).filter((n):n is Node=>n!==undefined);
+      const trialNumber=(child:LibraryEntry)=>Number(child.row.legacy.number)||Infinity;
+      const children=[...(library.groups.get(entry.id)||[])].sort((a,b)=>trialNumber(a)-trialNumber(b))
+        .map(treeEntry).filter((n):n is Node=>n!==undefined);
       if(!children.length)return rowLink(entry,selected?.id);
       const group=node("div","ui-family");
       const expanded = filtered || openPreference(entry.id, children.some(c=>c instanceof HTMLElement&&(c.matches("[aria-current='page']")||!!c.querySelector("[aria-current='page']"))) || (library.groups.get(entry.id)||[]).some(c=>c.id===selected?.id||isLive(c.row.status)),entry.row.legacy_id);
-      group.append(rowLink(entry,selected?.id),branch(entry.id,"Related runs",children,expanded));
+      group.append(rowLink(entry,selected?.id),branch(entry.id,"Runs & records",children,expanded));
       return group;
     }
     const campaigns:Node[]=[], standalone:Node[]=[], unlinked:Node[]=[];

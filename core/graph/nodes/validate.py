@@ -365,6 +365,11 @@ def _run_tests(
             return str(result.get("output") or "")
         except Exception as exc:
             return f"ERROR running tests: {exc}"
+    # Generated tests outside the checkout must not collect sibling Temp directories.
+    test_path = Path(test_file).resolve()
+    if (not test_path.is_relative_to(Path.cwd()) and any(Path(arg).stem == "pytest" for arg in cmd)
+            and not any(arg == "--rootdir" or arg.startswith("--rootdir=") for arg in cmd)):
+        cmd.append("--rootdir=" + str(test_path.parent))
     try:
         result = subprocess.run(
             cmd,

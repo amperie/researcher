@@ -54,3 +54,6 @@ def test_historical_family_evidence_is_scoped(monkeypatch):
         assert [item["record_id"] for item in evidence()] == ["included"]
         coll.insert_one({**anchor, "record_id": "ambiguous"})
         assert evidence() == []
+        coll.update_one({"record_id": "run"}, {"$set": {
+            "content.planning_evidence_ids": ["included", "foreign", "missing"]}})
+        assert [item["record_id"] for item in evidence()] == ["included"]

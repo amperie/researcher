@@ -81,7 +81,17 @@ def get(profile, key, *, include_evidence=False):
                     related = []
                     metadata = doc.get("metadata") or {}
                     family = metadata.get("root_run_family_id")
-                    if owner == "domain" and doc.get("object_type") == "pipeline_run" and isinstance(family, str) and family:
+                    content = doc.get("content")
+                    planning_ids = content.get("planning_evidence_ids") if isinstance(content, dict) else None
+                    anchor = owner == "domain" and doc.get("object_type") == "pipeline_run"
+                    if anchor and isinstance(planning_ids, list):
+                        ids = [rid for rid in planning_ids[:250] if isinstance(rid, str)]
+                        query = {"domain": profile, "record_id": {"$in": ids},
+                                 "object_type": {"$in": ["research_summary", "idea", "refined_idea", "proposal", "implementation_plan"]},
+                                 "_researcher_projection.operation": {"$ne": "delete"}}
+                        by_id = {item["record_id"]: item for item in collection.find(query, {"_id": 0, "_researcher_projection": 0})}
+                        related = [by_id[rid] for rid in ids if rid in by_id]
+                    elif anchor and isinstance(family, str) and family:
                         query = {"domain": profile, "metadata.root_run_family_id": family,
                                  "_researcher_projection.operation": {"$ne": "delete"}}
                         anchors = collection.count_documents({**query, "object_type": "pipeline_run"}, limit=2)

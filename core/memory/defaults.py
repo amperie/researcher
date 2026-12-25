@@ -56,6 +56,11 @@ def build_core_memory_records(profile: dict[str, Any], state: dict[str, Any]) ->
     records.extend(build_evaluation_memory_records(profile, state))
     records.extend(build_next_step_memory_records(profile, state))
     deduped = dedupe_memory_records(records)
+    evidence_types = {"research_summary", "idea", "refined_idea", "proposal", "implementation_plan"}
+    evidence_ids = [item["record_id"] for item in deduped if item.get("object_type") in evidence_types]
+    for item in deduped:
+        if item.get("object_type") == "pipeline_run":
+            item["content"]["planning_evidence_ids"] = evidence_ids
     log.debug(
         "memory.defaults | Built %d generic record(s), %d after dedupe profile=%r",
         len(records),

@@ -894,11 +894,9 @@ def _run_text_panels(run_record: dict[str, Any], related_records: list[dict[str,
 
     add_panel("Ideas", _records_text(_related_records_by_kind(related_records, "idea")))
 
-    refined_idea_record = _find_related_record(related_records, "refined_idea")
-    add_panel("Refined Idea", _record_text(refined_idea_record))
+    add_panel("Refined Idea", _records_text(_related_records_by_kind(related_records, "refined_idea")))
 
-    proposal_record = _find_related_record(related_records, "proposal")
-    proposal_text = _record_text(proposal_record)
+    proposal_text = _records_text(_related_records_by_kind(related_records, "proposal"))
     if not proposal_text:
         proposal = metadata.get("proposal") if isinstance(metadata.get("proposal"), dict) else {}
         proposal_text = _mapping_text(
@@ -914,8 +912,7 @@ def _run_text_panels(run_record: dict[str, Any], related_records: list[dict[str,
 
     add_panel("Run Goal", _run_goal_text(run_record))
 
-    implementation_plan_record = _find_related_record(related_records, "implementation_plan")
-    add_panel("Implementation Plan", _record_text(implementation_plan_record))
+    add_panel("Implementation Plan", _records_text(_related_records_by_kind(related_records, "implementation_plan")))
 
     implementation_record = _find_related_record(related_records, "implementation")
     validation_record = _find_related_record(related_records, "validation_result")

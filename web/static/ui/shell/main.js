@@ -1,3 +1,4 @@
+import { objectIcon } from "../design-system/primitives.js";
 import { api, sameScope } from "../api/client.js";
 import { createTools } from "../diagnostics/tools.js";
 import { renderPresentation } from "../presentation/render.js";
@@ -236,14 +237,7 @@ function branch(key, label, children, open) {
 }
 function runIcon(entry) {
     const kind = library.groups.has(entry.id) || entry.row.kind === "Research" ? "Campaign" : entry.row.kind;
-    const name = ["Campaign", "Execution", "Trial", "Study", "Plan", "Archive"].includes(kind) ? kind : "Record";
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(ns, "svg"), use = document.createElementNS(ns, "use");
-    svg.setAttribute("class", "ui-object-icon");
-    svg.setAttribute("aria-hidden", "true");
-    use.setAttribute("href", "/static/run-icons.svg#" + name);
-    svg.append(use);
-    return svg;
+    return objectIcon(kind);
 }
 function rowLink(entry, selectedId) {
     const a = node("a", "ui-row");
@@ -664,6 +658,7 @@ function renderSelection(data, req) {
                 if (request)
                     void navigate(request, { push: true, focus: false, stageEvidence: true });
             }, "ui-stage-card");
+            card.prepend(objectIcon("stage"));
             card.disabled = !recorded;
             card.setAttribute("aria-current", String(recorded && stage.index === si));
             card.append(node("small", undefined, recorded ? "1 event · " + (stage.status || "recorded") : "No evidence"));
@@ -773,6 +768,7 @@ function renderRelationships(row) {
     for (const relation of links) {
         const req = requestFor(relation.target);
         const link = node("a", undefined, relation.label + ": " + titleText(relation.target));
+        link.prepend(runIcon(relation.target));
         link.href = resourceHref(req);
         link.title = sourceLabel(relation.target);
         link.addEventListener("click", event => {

@@ -1,6 +1,6 @@
 import type { SemanticGraph, SemanticTimeline, SemanticEvidenceList, SemanticArtifactList, SemanticResourceList, SemanticDiagnostics } from "../contracts/generated.js";
 import type { ComponentContext } from "../presentation/types.js";
-import { el, append, button, badge, block, prose, muted, tableWrap, rowHeader, cell, evidenceLinks, itemControl, availabilityText, formatLabel } from "./common.js";
+import { el, append, button, badge, block, prose, muted, tableWrap, rowHeader, cell, evidenceLinks, itemControl, withIcon, availabilityText, formatLabel } from "./common.js";
 
 const NS="http://www.w3.org/2000/svg";
 function svg<K extends keyof SVGElementTagNameMap>(tag:K,attrs:Record<string,string|number>,text?:string):SVGElementTagNameMap[K]{
@@ -78,7 +78,7 @@ export function renderGraph(m:SemanticGraph,ctx:ComponentContext):HTMLElement{
   const list=el("ul","semantic-list");
   for(const node of m.nodes){
     const item=el("li","semantic-list-item");
-    item.append(el("strong","",node.label));
+    item.append(withIcon(el("strong","",node.label),node.kind||"record"));
     if(node.kind)item.append(muted(formatLabel(node.kind)));
     if(node.description)item.append(prose(node.description));
     append(item,evidenceLinks(node.evidence_refs,ctx));list.append(item);
@@ -95,8 +95,8 @@ export function renderTimeline(m:SemanticTimeline,ctx:ComponentContext):HTMLElem
   for(const event of m.events){
     const item=el("li","semantic-event");
     if(event.ref&&ctx.callbacks.canNavigate(event.ref))
-      item.append(button(event.label,()=>ctx.callbacks.navigateRef(event.ref!),"semantic-reference"));
-    else item.append(el("strong","",event.label));
+      item.append(withIcon(button(event.label,()=>ctx.callbacks.navigateRef(event.ref!),"semantic-reference"),"stage"));
+    else item.append(withIcon(el("strong","",event.label),"stage"));
     item.append(badge(formatLabel(event.status),event.status));
     item.append(muted(event.observed?"Recorded event":"Planned or not observed"));
     if(event.time)item.append(muted(event.time));
@@ -130,7 +130,7 @@ export function renderArtifacts(m:SemanticArtifactList,ctx:ComponentContext):HTM
   const list=el("ul","semantic-list semantic-artifacts");
   for(const item of m.items){
     const li=el("li","semantic-list-item");
-    li.append(el("strong","",item.label),muted(formatLabel(item.kind)+" · "+availabilityText(item.availability)));
+    li.append(withIcon(el("strong","",item.label),"artifact"),muted(formatLabel(item.kind)+" · "+availabilityText(item.availability)));
     if(item.description)li.append(prose(item.description));
     if(item.source)li.append(muted("Source: "+item.source));
     if(item.reason)li.append(muted(item.reason));
@@ -164,7 +164,7 @@ export function renderDiagnostics(m:SemanticDiagnostics,ctx:ComponentContext):HT
       row.append(el("strong","",item.label),itemControl(item.ref,ctx,"Inspect original evidence"));root.append(row);
     }else{
       const disclosure=el("details","semantic-disclosure");
-      disclosure.append(el("summary","",item.label));
+      disclosure.append(withIcon(el("summary","",item.label),"diagnostics"));
       // Values are inert text. Never recurse into data for links/actions.
       const raw=typeof item.value==="string"?item.value:JSON.stringify(item.value,null,2)??"Not recorded";
       disclosure.append(el("pre","semantic-diagnostic",raw));

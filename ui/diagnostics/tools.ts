@@ -1,3 +1,4 @@
+import { withIcon } from "../design-system/primitives.js";
 /** Shared shell-owned modal. No renderer owns transport or mutable actions. */
 import type {
   OriginalResponse, ResourceLink, ResourceRequest, ResourceResponse, ResourceScope,
@@ -93,14 +94,14 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
     if (!dialog.open) { invalidate(); restoreFocus(); }
   });
 
-  function begin(title: string, context?: ToolContext) {
+  function begin(title: string, kind: string, context?: ToolContext) {
     if (!dialog.open) origin = document.activeElement instanceof HTMLElement
       ? document.activeElement : null;
     invalidate();
     const current = epoch;
     controller = new AbortController();
     const signal = controller.signal;
-    const heading = el("h2", title, "ui-tool-title");
+    const heading = withIcon(el("h2", title, "ui-tool-title"),kind);
     heading.id = "ui-tool-title";
     heading.tabIndex = -1;
     const header = el("header", undefined, "ui-tool-header");
@@ -128,7 +129,7 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
 
   async function openArtifact(ref: string, label: string, kind: string, context: ToolContext) {
     const item = validateContext(context)?reachableEvidence(compilePlan(context.response.presentation),ref):undefined;
-    const session = begin(item?.label ?? label, context);
+    const session = begin(item?.label ?? label, "artifact", context);
     if (!validateContext(context) || !item) {
       body.append(status("This evidence is not declared by the selected presentation."));
       return;
@@ -160,7 +161,7 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
 
   async function openOriginal(context: ToolContext, mode: OriginalMode = "original") {
     const heading = mode === "stage" ? "Stage evidence" : mode === "state" ? "Saved state" : mode === "changes" ? "Recorded changes" : "Original evidence";
-    const session = begin(heading, context);
+    const session = begin(heading, mode==="stage"?"stage":"evidence", context);
     if (!validateContext(context) || !context.response.original_evidence_available) {
       body.append(status("Original evidence is unavailable for this presentation."));
       return;
@@ -193,7 +194,7 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
       }
       if (mode === "stage") {
         const step = stages.current;
-        body.append(el("h3", String(step.title || step.stage)));
+        body.append(withIcon(el("h3", String(step.title || step.stage)),"stage"));
         if (typeof step.summary === "string") body.append(note(step.summary));
         for (const [field, label] of [["prompt","Prompt"],["output","Output"],["decision","Decision"]] as const) {
           if (step[field] !== undefined) body.append(el("h4",label),stageEvidencePanel(step[field]));
@@ -213,7 +214,7 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
   }
 
   async function openRecord(context: ToolContext) {
-    const session = begin("Saved record inspector", context);
+    const session = begin("Saved record inspector", "record", context);
     if (!validateContext(context) || context.request.scope.source !== "record") {
       body.append(status("A verified saved record is required.")); return;
     }
@@ -237,14 +238,14 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
     }
   }
   function openSystem() {
-    const session = begin("System and storage");
+    const session = begin("System and storage", "diagnostics");
     body.append(systemPanel({
       ...session, devices: () => api.devices(session.signal), diagnostics: () => api.diagnostics(session.signal),
       scan: () => api.scanOrphans(session.signal), delete: confirm => api.deleteOrphans(confirm, session.signal),
     }));
   }
   function openAsk(context: ToolContext) {
-    const session = begin("Ask archive", context);
+    const session = begin("Ask archive", "archive", context);
     if (!validateContext(context) || context.request.scope.source !== "archive") {
       body.append(status("Ask requires a verified archive.")); return;
     }

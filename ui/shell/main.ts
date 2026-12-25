@@ -1,3 +1,4 @@
+import { objectIcon } from "../design-system/primitives.js";
 /** A common, scoped workspace. Renderers are purely declarative; this shell
  * owns route state, source requests, cancellation, navigation and tool gates.
  */
@@ -229,14 +230,7 @@ function branch(key: string, label: string, children: Node[], open: boolean): HT
 
 function runIcon(entry: LibraryEntry): SVGSVGElement {
   const kind=library.groups.has(entry.id)||entry.row.kind==="Research"?"Campaign":entry.row.kind;
-  const name=["Campaign","Execution","Trial","Study","Plan","Archive"].includes(kind)?kind:"Record";
-  const ns="http://www.w3.org/2000/svg";
-  const svg=document.createElementNS(ns,"svg"), use=document.createElementNS(ns,"use");
-  svg.setAttribute("class","ui-object-icon");
-  svg.setAttribute("aria-hidden","true");
-  use.setAttribute("href","/static/run-icons.svg#"+name);
-  svg.append(use);
-  return svg;
+  return objectIcon(kind);
 }
 
 function rowLink(entry: LibraryEntry, selectedId?: string): HTMLAnchorElement {
@@ -547,6 +541,7 @@ function renderSelection(data:ResourceResponse,req:ResourceRequest){
         const request=stageRequest(li,stage.index,"workflow");
         if(request)void navigate(request,{push:true,focus:false,stageEvidence:true});
       },"ui-stage-card");
+      card.prepend(objectIcon("stage"));
       card.disabled=!recorded;
       card.setAttribute("aria-current",String(recorded && stage.index===si));
       card.append(node("small",undefined,recorded?"1 event · "+(stage.status||"recorded"):"No evidence"));
@@ -632,6 +627,7 @@ function renderRelationships(row:LibraryEntry|undefined){
   for(const relation of links){
     const req=requestFor(relation.target);
     const link=node("a",undefined,relation.label+": "+titleText(relation.target));
+    link.prepend(runIcon(relation.target));
     link.href=resourceHref(req);link.title=sourceLabel(relation.target);
     link.addEventListener("click",event=>{
       if(event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;

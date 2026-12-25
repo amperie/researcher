@@ -1,0 +1,7 @@
+.json-token.json-key { color: #184c85; }
+.json-token.json-string { color: #176037; }
+.json-token.json-number { color: #703c91; }
+.json-token.json-literal { color: #914218; font-weight: 600; }
+.json-preview { margin-block: .4rem; }
+.json-preview summary { cursor: pointer; }
+.json-preview pre, pre:has(.json-token) { background: #f4f7fa; color: #283544; }

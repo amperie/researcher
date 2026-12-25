@@ -156,6 +156,8 @@ export function composer(mode, data, scopeKey, access) {
         const rationale = isHandoff ? editorField("Rationale", asString(current.rationale), true) : null;
         const notes = editorField(isHandoff ? "User notes" : "Planning notes", asString(isHandoff ? current.user_notes : current.planning_notes), true);
         const template = isHandoff ? null : editorField("Proposal template (JSON)", JSON.stringify(object(current.proposal_template), null, 2), true);
+        if (template)
+            template.control.dataset.jsonEditor = "";
         if (suggested && rationale)
             fieldset.append(suggested.field, rationale.field);
         if (template)

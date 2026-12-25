@@ -7,6 +7,7 @@ function control(field:SemanticFormField,id:string):Input{
   let input:Input;
   if(field.kind==="textarea"||field.kind==="json"){
     const element=el("textarea");
+    if(field.kind==="json") element.dataset.jsonEditor="";
     element.rows=field.kind==="json"?6:3;
     element.value=field.kind==="json"&&field.value!==undefined?JSON.stringify(field.value,null,2)??""
       :typeof field.value==="string"?field.value:"";

@@ -1,4 +1,4 @@
-import { withIcon } from "../design-system/primitives.js";
+import { objectIcon } from "../design-system/primitives.js";
 /** Shared shell-owned modal. No renderer owns transport or mutable actions. */
 import type {
   OriginalResponse, ResourceLink, ResourceRequest, ResourceResponse, ResourceScope,
@@ -20,6 +20,7 @@ export interface ToolApi extends Pick<typeof HostApi, "recordBundle" | "saveHand
 }
 
 export interface ToolCallbacks {
+  isTrial?(scope:ResourceScope,loop:number,step:number):boolean;
   openLink(link: ResourceLink): void | Promise<void>;
   showStatus?(message: string): void;
   writePending?(pending: boolean): void;
@@ -94,14 +95,14 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
     if (!dialog.open) { invalidate(); restoreFocus(); }
   });
 
-  function begin(title: string, kind: string, context?: ToolContext) {
+  function begin(title: string, context?: ToolContext) {
     if (!dialog.open) origin = document.activeElement instanceof HTMLElement
       ? document.activeElement : null;
     invalidate();
     const current = epoch;
     controller = new AbortController();
     const signal = controller.signal;
-    const heading = withIcon(el("h2", title, "ui-tool-title"),kind);
+    const heading = el("h2", title, "ui-tool-title");
     heading.id = "ui-tool-title";
     heading.tabIndex = -1;
     const header = el("header", undefined, "ui-tool-header");
@@ -129,7 +130,7 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
 
   async function openArtifact(ref: string, label: string, kind: string, context: ToolContext) {
     const item = validateContext(context)?reachableEvidence(compilePlan(context.response.presentation),ref):undefined;
-    const session = begin(item?.label ?? label, "artifact", context);
+    const session = begin(item?.label ?? label, context);
     if (!validateContext(context) || !item) {
       body.append(status("This evidence is not declared by the selected presentation."));
       return;
@@ -161,7 +162,7 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
 
   async function openOriginal(context: ToolContext, mode: OriginalMode = "original") {
     const heading = mode === "stage" ? "Stage evidence" : mode === "state" ? "Saved state" : mode === "changes" ? "Recorded changes" : "Original evidence";
-    const session = begin(heading, mode==="stage"?"stage":"evidence", context);
+    const session = begin(heading, context);
     if (!validateContext(context) || !context.response.original_evidence_available) {
       body.append(status("Original evidence is unavailable for this presentation."));
       return;
@@ -194,7 +195,10 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
       }
       if (mode === "stage") {
         const step = stages.current;
-        body.append(withIcon(el("h3", String(step.title || step.stage)),"stage"));
+        const title=el("h3", String(step.title || step.stage));
+        const {loop,step:index}=context.response.selection;
+        if(loop!==null && index!==null && callbacks.isTrial?.(context.response.scope,loop,index))title.prepend(objectIcon("Trial"));
+        body.append(title);
         if (typeof step.summary === "string") body.append(note(step.summary));
         for (const [field, label] of [["prompt","Prompt"],["output","Output"],["decision","Decision"]] as const) {
           if (step[field] !== undefined) body.append(el("h4",label),stageEvidencePanel(step[field]));
@@ -214,7 +218,8 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
   }
 
   async function openRecord(context: ToolContext) {
-    const session = begin("Saved record inspector", "record", context);
+    const session = begin("Saved record inspector", context);
+    dialog.querySelector(".ui-tool-title")?.prepend(objectIcon("Record"));
     if (!validateContext(context) || context.request.scope.source !== "record") {
       body.append(status("A verified saved record is required.")); return;
     }
@@ -238,14 +243,14 @@ export function createTools(dialog: HTMLDialogElement, api: ToolApi, callbacks: 
     }
   }
   function openSystem() {
-    const session = begin("System and storage", "diagnostics");
+    const session = begin("System and storage");
     body.append(systemPanel({
       ...session, devices: () => api.devices(session.signal), diagnostics: () => api.diagnostics(session.signal),
       scan: () => api.scanOrphans(session.signal), delete: confirm => api.deleteOrphans(confirm, session.signal),
     }));
   }
   function openAsk(context: ToolContext) {
-    const session = begin("Ask archive", "archive", context);
+    const session = begin("Ask archive", context);
     if (!validateContext(context) || context.request.scope.source !== "archive") {
       body.append(status("Ask requires a verified archive.")); return;
     }

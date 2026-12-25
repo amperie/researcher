@@ -21,8 +21,7 @@ export function button(label, onClick, className) {
 }
 const glyphs = new Map(Object.entries({
     campaign: "Campaign", research: "Campaign", run: "Study", study: "Study", trial: "Trial",
-    plan: "Plan", proposal: "Plan", archive: "Archive", execution: "Execution", stage: "Stage",
-    artifact: "Artifact", evidence: "Evidence", record: "Record", diagnostics: "Diagnostics"
+    plan: "Plan", archive: "Archive", execution: "Execution", record: "Record"
 }));
 export function objectIcon(kind) {
     const ns = "http://www.w3.org/2000/svg";

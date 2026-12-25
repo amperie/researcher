@@ -122,6 +122,8 @@ function showInterruptedWrite(){
   }catch{/* optional storage */}
 }
 const tools = createTools(dialog, api, {
+  isTrial: (scope,loop,step)=>library.entries.some(entry=>entry.row.kind==="Trial" &&
+    sameScope(entry.scope,scope) && entry.loop===loop && entry.step===step),
   openLink: (link) => navigateLink(link),
   showStatus: message => notice(message),
   writePending: pending=>{
@@ -541,7 +543,6 @@ function renderSelection(data:ResourceResponse,req:ResourceRequest){
         const request=stageRequest(li,stage.index,"workflow");
         if(request)void navigate(request,{push:true,focus:false,stageEvidence:true});
       },"ui-stage-card");
-      card.prepend(objectIcon("stage"));
       card.disabled=!recorded;
       card.setAttribute("aria-current",String(recorded && stage.index===si));
       card.append(node("small",undefined,recorded?"1 event · "+(stage.status||"recorded"):"No evidence"));

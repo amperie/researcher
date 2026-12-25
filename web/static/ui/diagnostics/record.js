@@ -89,7 +89,7 @@ function summaryView(data) {
             const card = el("article", undefined, "ui-tool-change");
             const status = el("p", "", "ui-tool-status");
             status.setAttribute("role", "status");
-            card.append(withIcon(el("h4", title), "plan"), fields([
+            card.append(el("h4", title), fields([
                 ["Record ID", item.record_id], ["Priority", item.priority], ["Research direction", item.research_direction],
                 ["Suggested direction", item.suggested_direction], ["Rationale", item.rationale],
             ]));
@@ -103,7 +103,7 @@ function summaryView(data) {
     }
     root.append(el("h4", "Related records"), rowList(object(data.backend.mongo).related_records, "related records", item => {
         const card = el("article", undefined, "ui-tool-change");
-        card.append(withIcon(el("strong", text(item.title ?? item.record_id)), "record"), note(text(item.kind ?? item.object_type)), note(text(item.record_id)));
+        card.append(withIcon(el("strong", text(item.title ?? item.record_id)), "Record"), note(text(item.kind ?? item.object_type)), note(text(item.record_id)));
         return card;
     }));
     return root;
@@ -112,7 +112,7 @@ function artifactView(data) {
     const root = el("section", undefined, "ui-tool-panel");
     root.append(el("h3", "Saved artifacts"), rowList(object(data.backend.mongo).artifacts, "artifacts", item => {
         const card = el("article", undefined, "ui-tool-change");
-        card.append(withIcon(el("strong", text(item.description ?? item.artifact_type ?? item.file_name)), "artifact"), fields([
+        card.append(el("strong", text(item.description ?? item.artifact_type ?? item.file_name)), fields([
             ["Artifact type", item.artifact_type], ["File", item.file_name ?? item.artifact_id], ["Storage backend", item.storage_backend],
             ["Bucket", item.storage_bucket], ["Key", item.storage_key], ["Recorded URI", item.uri],
         ]));
@@ -131,7 +131,7 @@ function familyView(data) {
     root.append(el("h3", "Run family"), fields([["Family ID", family.family_id], ["Root direction", family.root_research_direction]]));
     root.append(rowList(family.runs, "family runs", item => {
         const card = el("article", undefined, "ui-tool-change"), selected = item.record_id === data.run.record.record_id;
-        card.append(withIcon(el("strong", text(item.proposal_name ?? item.title ?? item.record_id) + (selected ? " · Selected record" : "")), "run"), fields([
+        card.append(withIcon(el("strong", text(item.proposal_name ?? item.title ?? item.record_id) + (selected ? " · Selected record" : "")), "Record"), fields([
             ["Record ID", item.record_id], ["Created at", item.created_at], ["Research direction", item.research_direction],
             ["Assessment", item.assessment], ["Primary metric", item.primary_metric_name ? text(item.primary_metric_name) + " = " + text(item.primary_metric_value) : undefined],
             ["Source next step", item.source_next_step_title],

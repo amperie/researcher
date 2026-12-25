@@ -1,4 +1,5 @@
-import { el, append, button, badge, block, prose, muted, tableWrap, rowHeader, cell, evidenceLinks, itemControl, withIcon, availabilityText, formatLabel } from "./common.js";
+import { withIcon } from "../design-system/primitives.js";
+import { el, append, button, badge, block, prose, muted, tableWrap, rowHeader, cell, evidenceLinks, itemControl, availabilityText, formatLabel } from "./common.js";
 const NS = "http://www.w3.org/2000/svg";
 function svg(tag, attrs, text) {
     const node = document.createElementNS(NS, tag);
@@ -90,7 +91,7 @@ export function renderGraph(m, ctx) {
     const list = el("ul", "semantic-list");
     for (const node of m.nodes) {
         const item = el("li", "semantic-list-item");
-        item.append(withIcon(el("strong", "", node.label), node.kind || "record"));
+        item.append(el("strong", "", node.label));
         if (node.kind)
             item.append(muted(formatLabel(node.kind)));
         if (node.description)
@@ -113,9 +114,9 @@ export function renderTimeline(m, ctx) {
     for (const event of m.events) {
         const item = el("li", "semantic-event");
         if (event.ref && ctx.callbacks.canNavigate(event.ref))
-            item.append(withIcon(button(event.label, () => ctx.callbacks.navigateRef(event.ref), "semantic-reference"), "stage"));
+            item.append(button(event.label, () => ctx.callbacks.navigateRef(event.ref), "semantic-reference"));
         else
-            item.append(withIcon(el("strong", "", event.label), "stage"));
+            item.append(el("strong", "", event.label));
         item.append(badge(formatLabel(event.status), event.status));
         item.append(muted(event.observed ? "Recorded event" : "Planned or not observed"));
         if (event.time)
@@ -158,7 +159,7 @@ export function renderArtifacts(m, ctx) {
     const list = el("ul", "semantic-list semantic-artifacts");
     for (const item of m.items) {
         const li = el("li", "semantic-list-item");
-        li.append(withIcon(el("strong", "", item.label), "artifact"), muted(formatLabel(item.kind) + " · " + availabilityText(item.availability)));
+        li.append(el("strong", "", item.label), muted(formatLabel(item.kind) + " · " + availabilityText(item.availability)));
         if (item.description)
             li.append(prose(item.description));
         if (item.source)
@@ -179,7 +180,7 @@ export function renderResources(m, ctx) {
     const list = el("ul", "semantic-list");
     for (const item of m.items) {
         const li = el("li", "semantic-list-item");
-        li.append(itemControl(item.ref, ctx), muted(formatLabel(item.kind)));
+        li.append(withIcon(itemControl(item.ref, ctx), item.kind), muted(formatLabel(item.kind)));
         if (item.status)
             li.append(badge(formatLabel(item.status), item.status));
         if (item.description)
@@ -201,7 +202,7 @@ export function renderDiagnostics(m, ctx) {
         }
         else {
             const disclosure = el("details", "semantic-disclosure");
-            disclosure.append(withIcon(el("summary", "", item.label), "diagnostics"));
+            disclosure.append(el("summary", "", item.label));
             // Values are inert text. Never recurse into data for links/actions.
             const raw = typeof item.value === "string" ? item.value : JSON.stringify(item.value, null, 2) ?? "Not recorded";
             disclosure.append(el("pre", "semantic-diagnostic", raw));

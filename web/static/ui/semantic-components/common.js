@@ -1,5 +1,5 @@
-import { el, append, button, badge, note, formatLabel, withIcon } from "../design-system/primitives.js";
-export { el, append, button, badge, note, formatLabel, withIcon };
+import { el, append, button, badge, note, formatLabel } from "../design-system/primitives.js";
+export { el, append, button, badge, note, formatLabel };
 export const block = () => el("div", "semantic-stack");
 export const prose = (value) => el("p", "semantic-prose", value);
 export const muted = (value) => el("p", "semantic-muted", value);
@@ -54,18 +54,17 @@ export function itemControl(ref, ctx, label) {
         return muted("Reference unavailable");
     const item = declared.item;
     const title = label || item.label;
-    const icon = (element) => withIcon(element, declared.type === "evidence" ? "evidence" : item.kind);
     if (declared.type === "evidence") {
         const evidence = declared.item;
         if (evidence.handle !== undefined && !["unavailable", "expired", "pending"].includes(evidence.availability || "unknown"))
-            return icon(button(title, () => ctx.callbacks.openEvidence(ref, evidence.label, evidence.kind), "semantic-reference"));
+            return button(title, () => ctx.callbacks.openEvidence(ref, evidence.label, evidence.kind), "semantic-reference");
         if (ctx.callbacks.canNavigate(ref) && evidence.handle === undefined)
-            return icon(button(title, () => ctx.callbacks.navigateRef(ref), "semantic-reference"));
-        return icon(el("span", "semantic-muted", title + " — " + availabilityText(evidence.availability)));
+            return button(title, () => ctx.callbacks.navigateRef(ref), "semantic-reference");
+        return el("span", "semantic-muted", title + " — " + availabilityText(evidence.availability));
     }
     if (ctx.callbacks.canNavigate(ref))
-        return icon(button(title, () => ctx.callbacks.navigateRef(ref), "semantic-reference"));
-    return icon(el("span", "semantic-muted", title + " — No verified link"));
+        return button(title, () => ctx.callbacks.navigateRef(ref), "semantic-reference");
+    return el("span", "semantic-muted", title + " — No verified link");
 }
 export function evidenceLinks(refs, ctx) {
     if (!refs?.length)

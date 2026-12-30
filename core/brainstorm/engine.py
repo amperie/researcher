@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime, timezone
 import importlib
 import json
@@ -471,7 +472,14 @@ class BrainstormEngine:
 
     def _draft_plan(self, state: BrainstormState) -> None:
         prompt_cfg = dict((state.get("prompt_config") or {}).get("plan") or {})
-        plan_input_json = json.dumps(_plan_prompt_payload(state, prompt_cfg), indent=2)
+        payload = _plan_prompt_payload(state, prompt_cfg)
+        payload["profile"] = {
+            "name": self.profile.get("name"),
+            "description": _compact_text(self.profile.get("description"), 600),
+            "data_sources": _compact_sequence(self.profile.get("data_sources") or [], max_items=5, max_text_chars=200),
+            "pipeline_steps": self.profile.get("pipeline", {}).get("steps", []),
+        }
+        plan_input_json = json.dumps(payload, indent=2)
         system_prompt = self._render_template(
             str(prompt_cfg.get("system_template") or ""),
             {"plan_input_json": plan_input_json},
@@ -674,30 +682,45 @@ def execute_brainstorm_handoff(
                 runs.append(launches.find_one(key))
                 continue
         try:
-            seed = dict(item, brainstorm_run_id=run_id, brainstorm_candidate_id=item["candidate_id"],
+            seed = dict(item, campaign_id=item.get("campaign_id") or state["session_id"], brainstorm_run_id=run_id, brainstorm_candidate_id=item["candidate_id"],
                         brainstorm_revision=item["revision"], brainstorm_evidence=item["evidence"],
                         brainstorm_success_criteria=item["success_criteria"])
             initial = build_initial_state_fn(profile_name, item["research_direction"], seed,
                                             continue_loop=False, extra_state={"proposals": item["proposals"],
                                             "implementation_plans": item["implementation_plans"]})
-            result = run_pipeline_graph_fn(profile_name, profile, initial_state=initial, start_node=node,
+            run_profile = profile
+            entry_reads = profile.get("brainstorm_execution", {}).get("entry_reads", [])
+            if entry_reads:
+                run_profile = deepcopy(profile)
+                entry = run_profile["pipeline"]["extensions"][node]
+                entry["reads"] = list(dict.fromkeys([*entry.get("reads", []), *entry_reads]))
+            result = run_pipeline_graph_fn(profile_name, run_profile, initial_state=initial, start_node=node,
                                            print_results=False)
+            export = profile.get("brainstorm_execution", {}).get("result_stage")
+            if export and (result.get("pipeline_outcome") or {}).get("status") == "completed":
+                from core.graph.nodes.store_results import store_results_node
+                evidence = (result.get("extensions") or {}).get(export, {}).get("record", {})
+                measured = evidence.get("experiment_result")
+                if not isinstance(measured, dict) or not measured.get("metrics"):
+                    raise ValueError(f"{export} did not produce measured experiment metrics")
+                proposal = item["proposals"][0]
+                trial = dict(measured, experiment_id=run_id, proposal_name=proposal["name"], proposal=proposal)
+                result.update(store_results_node(dict(result, experiment_results=[trial]), profile))
             trials = result.get("experiment_results") or []
             errors = result.get("errors") or []
             failed = not (trials or result.get("stored_result_ids")) or any(t.get("status") in {"failed", "error"} for t in trials)
             from core.result_identity import scoped_result_key
             stored = result.get("stored_result_ids") or []
             origin = result.get("checkpoint_origin_run_id") or result.get("checkpoint_run_id")
+            if (export or "store_results" in profile.get("pipeline", {}).get("steps", [])) and not stored:
+                failed = True
+                errors = [*errors, "Experiment produced no saved result ID"]
             records = [scoped_result_key(profile_name, origin, key) for key in stored] if origin else stored
             outcome = dict(result_record_ids=records, status="failed" if failed or (errors and not trials) else "completed",
                            experiment_results=trials, stored_result_ids=result.get("stored_result_ids") or [], errors=errors)
         except Exception as exc:
             log.exception("Brainstorm experiment failed")
-            from core.result_identity import scoped_result_key
-            stored = result.get("stored_result_ids") or []
-            origin = result.get("checkpoint_origin_run_id") or result.get("checkpoint_run_id")
-            records = [scoped_result_key(profile_name, origin, key) for key in stored] if origin else stored
-            outcome = dict(result_record_ids=records, status="failed", errors=[str(exc)])
+            outcome = dict(result_record_ids=[], status="failed", errors=[str(exc)])
         launches.update_one(key, {"$set": dict(outcome, finished_at=_now_iso())})
         runs.append(launches.find_one(key))
     state["status"] = "failed" if any(r["status"] == "failed" for r in runs) else (
@@ -821,7 +844,7 @@ def _normalize_brainstorm_proposals(raw_proposals: list[Any]) -> tuple[list[dict
         if isinstance(item, dict):
             proposal = dict(item)
             if not proposal.get("name"):
-                proposal["name"] = f"proposal_{idx + 1}"
+                proposal["name"] = str(proposal.get("proposal_name") or f"proposal_{idx + 1}")
             normalized.append(proposal)
             continue
 
@@ -830,7 +853,7 @@ def _normalize_brainstorm_proposals(raw_proposals: list[Any]) -> tuple[list[dict
             if isinstance(parsed, dict):
                 proposal = dict(parsed)
                 if not proposal.get("name"):
-                    proposal["name"] = f"proposal_{idx + 1}"
+                    proposal["name"] = str(proposal.get("proposal_name") or f"proposal_{idx + 1}")
                 normalized.append(proposal)
                 continue
             normalized.append({

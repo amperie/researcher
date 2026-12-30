@@ -67,6 +67,9 @@ def build_execution_handoff(state: dict[str, Any], brainstorm_cfg: dict[str, Any
 
 
 def choose_start_node(handoff: dict[str, Any], brainstorm_cfg: dict[str, Any], profile=None) -> str:
+    entry = (profile or {}).get("brainstorm_execution", {}).get("start_node")
+    if entry:
+        return entry
     if (
         _has_concrete_implementation_plan(handoff.get("implementation_plans") or [])
         and (brainstorm_cfg.get("execution_handoff") or {}).get("allow_direct_to_implement", True)

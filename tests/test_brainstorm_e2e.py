@@ -71,6 +71,9 @@ def test_iterate_select_execute_and_retry(explorer, monkeypatch, tmp_path):
     assert attempted == ["A", "C"]
     assert {r["candidate"]: r["status"] for r in runs} == {"A": "completed", "C": "failed"}
     assert next(r for r in runs if r["candidate"] == "A")["experiment_results"][0]["metrics"]["mean"] == 2
+    failed = next(r for r in runs if r["candidate"] == "C")
+    assert failed["result_record_ids"] == []
+    assert "test instrument offline" in failed["errors"][0]
     record_id = next(r for r in runs if r["candidate"] == "A")["result_record_ids"][0]
     new = http.post(endpoint, json=dict(profile_name="alpha", source_experiment_record_id=record_id, autorun=False))
     assert new.status_code == 200, new.text

@@ -72,6 +72,8 @@ def build_experiment_memory_records(profile: dict[str, Any], state: dict[str, An
                 "metrics": metrics,
                 "model": model,
                 "evaluation_summary": evaluation_summary,
+                **{key: state[key] for key in ("source_brainstorm_session_id", "brainstorm_candidate_id",
+                    "brainstorm_revision", "brainstorm_run_id", "brainstorm_evidence", "brainstorm_success_criteria") if key in state},
                 "research_direction": direction,
                 "root_run_family_id": root_run_family_id,
                 "root_research_direction": root_research_direction,

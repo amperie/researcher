@@ -10,6 +10,12 @@ const pill=s=>'<span class="pill '+tone(s)+'">'+esc(label(s||'recorded'))+'</spa
 const json=v=>JSON.stringify(v,null,2)
 const pretty=v=>typeof v==='string'?v:json(v)
 const raw=v=>'<pre>'+esc(pretty(v))+'</pre>'
+async function getRun(r){
+ const archive=r.kind==='Archive',journal=!archive&&r.id.startsWith('journal-')
+ const data=await get((archive?'/runs/':'/workspace/runs/')+encodeURIComponent(r.id)+(journal?'?compact=true':''))
+ if(journal)for(const loop of data.loops||[])for(const step of loop.steps)step.output??=step.state
+ return data
+}
 const get=async(url,opt={})=>{
  const res=await fetch(url,{...opt,signal:AbortSignal.timeout(90000)})
  if(!res.ok)throw Error('Request failed ('+res.status+')')
@@ -162,15 +168,17 @@ function list(){
  const profile=$('profiles').value
  const available=rows.some(r=>(!profile||r.profile===profile)&&Number.isFinite(r.record?.primary_metric_value))
  $('metricRange').hidden=!available
+ const machine=$('machine').value,campaignFilter=$('campaignFilter').value,source=$('source').value
+ const status=$('status').value,multi=$('multi').checked,minMetric=$('minMetric').value,maxMetric=$('maxMetric').value
  const hits=rows.filter(r=>{
   const m=r.record,value=m?.primary_metric_value
-  return (!$('machine').value||r.kind==='Execution'&&r.profile===$('machine').value)
-   &&(!$('campaignFilter').value||(r.owner||r.id)===$('campaignFilter').value)
-   &&(!$('source').value||(tree.groups.has(r.id)?'Campaign':r.kind)===$('source').value)&&(!$('status').value||tone(r.status)===$('status').value)
-   &&(!$('profiles').value||r.profile===$('profiles').value)&&(!year||(r.years||[r.last?.slice(0,4)]).includes(year))
-   &&(!$('multi').checked||r.count>1)&&(!available||!$('minMetric').value||Number.isFinite(value)&&value>=+$('minMetric').value)
-   &&(!available||!$('maxMetric').value||Number.isFinite(value)&&value<=+$('maxMetric').value)
-   &&[r.title,r.profile,r.id,r.subtitle,coverageNames[r.coverage],tree.byId.get(r.owner)?.title,...Object.values(m?.display_fields||{}),m?.experiment_id].join(' ').toLowerCase().includes(search)
+  return (!machine||r.kind==='Execution'&&r.profile===machine)
+   &&(!campaignFilter||(r.owner||r.id)===campaignFilter)
+   &&(!source||(tree.groups.has(r.id)?'Campaign':r.kind)===source)&&(!status||tone(r.status)===status)
+   &&(!profile||r.profile===profile)&&(!year||(r.years||[r.last?.slice(0,4)]).includes(year))
+   &&(!multi||r.count>1)&&(!available||!minMetric||Number.isFinite(value)&&value>=+minMetric)
+   &&(!available||!maxMetric||Number.isFinite(value)&&value<=+maxMetric)
+   &&(!search||[r.title,r.profile,r.id,r.subtitle,coverageNames[r.coverage],tree.byId.get(r.owner)?.title,...Object.values(m?.display_fields||{}),m?.experiment_id].join(' ').toLowerCase().includes(search))
  })
  $('count').textContent=hits.length
  const filtered=['filter','source','status','profiles','years','machine','campaignFilter','minMetric','maxMetric'].some(id=>$(id).value)||$('multi').checked
@@ -189,11 +197,11 @@ function list(){
 function merge(){
  const live=r=>r.status==='running'?2:tone(r.status)==='live'?1:0
  rows=Object.values(sources).flat().flatMap(r=>[r,...(r.trials||[])]).sort((a,b)=>live(b)-live(a)||(Date.parse(b.last)||0)-(Date.parse(a.last)||0))
- tree=groupRows(rows);if(active)showOrigin(active);filters();list();if(run){$('recordButton').hidden=!linked();if(loading===0)relationships()}
+ tree=groupRows(rows);if(active)showOrigin(active);filters();const hits=list();if(run){$('recordButton').hidden=!linked();if(loading===0)relationships()}
  $('alerts').innerHTML=Object.values(warnings).flat().map(w=>'<div class="warn">'+esc(w)+'</div>').join('')
  $('sync').textContent=loading?'Loading sources…':'Updated '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
  const wanted=target.get('run'),match=rows.find(r=>r.id===wanted)
- if($('profiles').value&&!active){const first=list()[0];if(first)openRun(first,false);return}
+ if($('profiles').value&&!active){const first=hits[0];if(first)openRun(first,false);return}
  if(!active&&(match||!wanted&&rows.length||!loading&&rows.length)){
    if(wanted&&!match)$('alerts').innerHTML+='<div class="warn">The linked run was not found.</div>'
    openRun(match||rows[0],false,!!match)
@@ -270,7 +278,7 @@ async function openRun(r,focus=true,deep=false){
    if(deep&&['changes','files','state'].includes(target.get('view')))view=target.get('view')
    render();return
  }
-   const data=await get((r.kind==='Archive'?'/runs/':'/workspace/runs/')+encodeURIComponent(r.id))
+   const data=await getRun(r)
    if(n!==serial)return
    run=data
    if(!Array.isArray(run.loops))throw Error('Missing loops')
@@ -785,11 +793,15 @@ setInterval(async()=>{
  try{
   const rev=revision,res=await get('/workspace/runs?live=true')
   if(rev!==revision)return
+  if(!res.runs.length&&!sources.workspace?.some(r=>r.kind==='Execution')){
+    $('sync').textContent='Updated '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
+    return
+  }
   const ids=new Set(res.runs.map(r=>r.id))
   sources.workspace=[...res.runs,...(sources.workspace||[]).filter(r=>!ids.has(r.id)&&(r.kind!=='Execution'||res.alerts?.length))]
   const r=res.runs.find(r=>r.id===active?.id)
   if(r&&run&&(active.last!==r.last||follow&&r.status==='running')){
-    const n=serial,data=await get('/workspace/runs/'+r.id)
+    const n=serial,data=await getRun(r)
     if(n===serial&&json(data)!==json(run)){active=r;run=data;if(follow)index=latest();const saved=$('series')?.value;render();if(saved&&$('series')){$('series').value=saved;drawTrend()}}
   }
   merge()

@@ -6,3 +6,9 @@ roles:
   - name: reviewer
     persona_type: critic
     goal: Identify confounds and propose a control.
+  - name: researcher
+    persona_type: researcher
+    goal: Retrieve relevant prior results from Researcher memory.
+    tools:
+      - name: memory
+        path: core.tools.research_tools.collect_memory

@@ -7,10 +7,11 @@ import time
 from typing import Any, Callable
 from uuid import uuid4
 
+from pymongo.errors import DuplicateKeyError
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from core.brainstorm.commands import parse_brainstorm_command
-from core.brainstorm.handoff import build_execution_handoff, choose_start_node
+from core.brainstorm.handoff import build_execution_handoff, choose_start_node, candidate_handoffs
 from core.graph.nodes.plan_implementation import _coerce_plan_string, _normalize_implementation_plans
 from core.graph.nodes.research import _normalize_artifact, _score_artifacts
 from core.brainstorm.seeding import apply_brainstorm_seed
@@ -104,11 +105,13 @@ class BrainstormEngine:
         summary_interval_seconds = int(stop_policy.get("summary_interval_seconds", 0) or 0)
         pause_after_research = bool(stop_policy.get("pause_after_research_round", True))
         state["status"] = "running"
+        first_round = state["progress"]["round_index"]
+        first_message = state["progress"]["message_count"]
         run_start = time.monotonic()
         last_summary_time = run_start
 
         try:
-            while int((state.get("progress") or {}).get("round_index", 0) or 0) < max_rounds:
+            while int((state.get("progress") or {}).get("round_index", 0) or 0) - first_round < max_rounds:
                 if max_seconds > 0 and (time.monotonic() - run_start) >= max_seconds:
                     break
                 state["progress"]["round_index"] = int(state["progress"].get("round_index", 0) or 0) + 1
@@ -121,7 +124,7 @@ class BrainstormEngine:
                     if max_seconds > 0 and (time.monotonic() - run_start) >= max_seconds:
                         budget_hit = True
                         break
-                    if max_messages > 0 and int(state["progress"].get("message_count", 0)) >= max_messages:
+                    if max_messages > 0 and int(state["progress"].get("message_count", 0)) - first_message >= max_messages:
                         budget_hit = True
                         break
                     role_started(role, round_index)
@@ -179,43 +182,77 @@ class BrainstormEngine:
             state["last_summary"] = summary
             emitter(summary + "\n")
             return state
+        if cmd_type == "redirect":
+            state["current_goal"] = cmd["text"]
+            state["user_intent_notes"] = []
+            self._reset_deliberation_state(state, preserve_seed_evidence=True)
+            return state
         if cmd_type == "feedback":
             text = str(cmd.get("text") or "").strip()
             if text:
                 state["user_intent_notes"] = list(state.get("user_intent_notes") or []) + [text]
-                state["current_goal"] = text
-                self._reset_deliberation_state(state, preserve_seed_evidence=True)
-                emitter("Feedback noted; stale consensus was cleared. Type `continue` to resume.\n")
+                state["approved_plan"] = False
+                state["execution_handoff"] = {}
+                emitter("Feedback added. Type `continue` to resume.\n")
+            return state
+        if cmd_type == "dismiss":
+            name = cmd.get("name")
+            plan = state["plan_draft"]
+            plan["proposals"] = [p for p in plan["proposals"] if p.get("name") != name]
+            plan["implementation_plans"] = [p for p in plan["implementation_plans"] if p.get("proposal_name") != name]
+            state["user_intent_notes"].append(f"Dismissed proposal: {name}")
+            state["approved_plan"] = False
             return state
         if cmd_type == "request_research":
+            if not any(r.get("persona_type") == "researcher" and r.get("tools") for r in state.get("role_configs", [])):
+                emitter("This session has no configured research tool.")
+                return state
             query = str(cmd.get("query") or "").strip()
             if query:
                 state["pending_research_query"] = query
-            state["progress"]["round_index"] = 0
             return self.run_until_pause(state, emit=emit, on_role_start=on_role_start, on_role_end=on_role_end)
         if cmd_type == "draft_plan":
             self._draft_plan(state)
             emitter(self._render_plan(state) + "\n")
             return state
         if cmd_type == "edit_plan":
-            emitter("Plan editing requires an interactive terminal. Use the brainstorm CLI `edit_plan` command.\n")
+            if "plan" in cmd:
+                plan = cmd["plan"]
+                if not isinstance(plan, dict) or not isinstance(plan.get("proposals"), list):
+                    raise ValueError("Expected a plan with a list of proposals")
+                proposals, errors = _normalize_brainstorm_proposals(plan["proposals"])
+                plans, plan_errors = _normalize_implementation_plans(plan.get("implementation_plans") or [], proposals)
+                if errors or plan_errors:
+                    raise ValueError("; ".join(errors + plan_errors))
+                state["plan_draft"] = dict(state["plan_draft"], **dict(plan, proposals=proposals, implementation_plans=plans))
+                state["approved_plan"] = False
+                state["execution_handoff"] = build_execution_handoff(state, self.brainstorm_cfg)
+                state["last_summary"] = render_consensus_summary(state)
+                return state
+            emitter("Use the interactive terminal editor or send an edit_plan command with a plan object.\n")
             return state
         if cmd_type == "approve_plan":
-            if state.get("plan_draft"):
-                state["approved_plan"] = True
-                state["status"] = "awaiting_user"
-                state["execution_handoff"] = build_execution_handoff(state, self.brainstorm_cfg)
-                emitter("Plan approved. Use `execute` to start downstream execution.\n")
+            try:
+                approved = candidate_handoffs(state, self.brainstorm_cfg, cmd.get("names") or [])
+            except ValueError as exc:
+                state["approved_plan"] = False
+                emitter(str(exc))
+                return state
+            state["approved_candidates"] = approved
+            state["approved_plan"] = True
+            state["status"] = "awaiting_user"
+            emitter("Selection approved. Use `execute` to start downstream execution.")
             return state
         if cmd_type == "start_execution":
-            state["approved_plan"] = True
+            if not state.get("approved_plan") or not state.get("approved_candidates"):
+                emitter("Approve a selection before executing.")
+                return state
             state["status"] = "approved_for_execution"
             state["execution_handoff"] = build_execution_handoff(state, self.brainstorm_cfg)
             return state
         if cmd_type == "exit":
             state["status"] = "cancelled"
             return state
-        state["progress"]["round_index"] = 0
         return self.run_until_pause(state, emit=emit, on_role_start=on_role_start, on_role_end=on_role_end)
 
     def _run_role_turn(self, state: BrainstormState, role: dict[str, Any], round_index: int) -> dict[str, Any]:
@@ -261,6 +298,7 @@ class BrainstormEngine:
         }
 
     def _run_researcher_turn(self, state: BrainstormState, role: dict[str, Any], round_index: int) -> dict[str, Any]:
+        lookup_errors = []
         artifacts: list[dict[str, Any]] = []
         researcher_prompt_cfg = dict((state.get("prompt_config") or {}).get("researcher") or {})
         tool_defs = [dict(item) for item in list(role.get("tools") or []) if isinstance(item, dict) and item.get("enabled", True)]
@@ -273,23 +311,18 @@ class BrainstormEngine:
             tool_path = str(tool_def.get("path") or "").strip()
             if not tool_path:
                 continue
-            tool = _load_callable(tool_path)
-            if tool is None:
-                continue
             tool_cfg = dict(tool_def)
             tool_cfg.setdefault("name", str(tool_def.get("name") or tool_path.rsplit(".", 1)[-1]))
             try:
+                tool = _load_callable(tool_path)
+                if tool is None:
+                    raise ValueError(f"Unknown research tool {tool_path}")
                 result = tool(query_direction, self.profile, tool_cfg, state)
             except Exception as exc:
-                result = [{
-                    "artifact_id": f"research_error:{tool_path}",
-                    "source": str(tool_cfg.get("name") or role.get("name") or "researcher"),
-                    "source_type": "error",
-                    "title": f"Research tool failed: {tool_path}",
-                    "summary": str(exc),
-                    "metadata": {"tool": tool_path, "tool_name": tool_cfg.get("name", "")},
-                    "raw": {},
-                }]
+                message = f"Research lookup failed ({tool_path}): {exc}"
+                state["errors"].append(message)
+                lookup_errors.append(message)
+                continue
             artifacts.extend(list(result or []))
         capped = artifacts[: int(((role.get("research_budget") or {}).get("max_artifacts_per_tool") or 4) * max(len(tool_defs), 1))]
         normalized = [
@@ -318,6 +351,7 @@ class BrainstormEngine:
                 )
             )
         content = "\n".join(summary_lines) if summary_lines else str(researcher_prompt_cfg.get("empty_message") or "No evidence gathered.")
+        content = "\n".join([content, *lookup_errors])
         return {
             "turn_id": str(uuid4()),
             "round_index": round_index,
@@ -390,6 +424,7 @@ class BrainstormEngine:
         consensus_input_json = json.dumps(
             {
                 "goal": state.get("current_goal", ""),
+                "user_notes": state.get("user_intent_notes", []),
                 "recent_turns": [
                     {
                         "role_name": item.get("role_name"),
@@ -428,7 +463,8 @@ class BrainstormEngine:
             if isinstance(consensus, dict):
                 merged = dict(state.get("consensus") or {})
                 for key, value in consensus.items():
-                    merged[key] = value
+                    if key != "evidence":
+                        merged[key] = value
                 state["consensus"] = merged
         except Exception as exc:
             log.warning("brainstorm.engine | Consensus refresh failed: %s", exc)
@@ -461,10 +497,14 @@ class BrainstormEngine:
         plan = extract_json_object(getattr(response, "content", "") or "")
         if isinstance(plan, dict):
             normalized_proposals, proposal_errors = _normalize_brainstorm_proposals(plan.get("proposals") or [])
+            updated_names = {p["name"] for p in normalized_proposals}
+            normalized_proposals.extend(p for p in state["plan_draft"].get("proposals", [])
+                                        if p.get("name") not in updated_names)
             normalized_implementation_plans, implementation_errors = _normalize_implementation_plans(
                 list(plan.get("implementation_plans") or []),
                 normalized_proposals,
             )
+            state["approved_plan"] = False
             state["plan_draft"] = {
                 "research_direction": str(plan.get("research_direction") or state.get("current_goal") or ""),
                 "refined_ideas": list(plan.get("refined_ideas") or []),
@@ -614,45 +654,60 @@ def execute_brainstorm_handoff(
     profile_name: str,
     profile: dict[str, Any],
 ) -> tuple[str, dict[str, Any]]:
-    handoff = build_execution_handoff(state, brainstorm_cfg)
-    start_node = choose_start_node(handoff, brainstorm_cfg)
-    seed = {
-        "research_direction": str(handoff.get("research_direction") or state.get("current_goal") or ""),
-        "proposal_seed_planning_notes": str(handoff.get("proposal_seed_planning_notes") or ""),
-        "source_experiment_record_id": str(handoff.get("source_experiment_record_id") or ""),
-        "source_next_step_record_id": str(handoff.get("source_next_step_record_id") or ""),
-        "source_next_step_title": str(handoff.get("source_next_step_title") or ""),
-        "source_proposal_seed_record_id": str(handoff.get("source_proposal_seed_record_id") or ""),
-        "source_proposal_seed_title": str(handoff.get("source_proposal_seed_title") or ""),
-        "root_run_family_id": str(handoff.get("root_run_family_id") or ""),
-        "root_research_direction": str(handoff.get("root_research_direction") or ""),
-        "campaign_id": str(handoff.get("campaign_id") or ""),
-        "campaign_title": str(handoff.get("campaign_title") or ""),
-        "campaign_variant_id": str(handoff.get("campaign_variant_id") or ""),
-        "campaign_variant_title": str(handoff.get("campaign_variant_title") or ""),
-        "campaign_variant_index": int(handoff.get("campaign_variant_index") or 0),
-        "campaign_size": int(handoff.get("campaign_size") or 0),
-    }
-    extra_state = {
-        "refined_ideas": list(handoff.get("refined_ideas") or []),
-        "proposals": list(handoff.get("proposals") or []),
-        "implementation_plans": list(handoff.get("implementation_plans") or []),
-    }
-    initial_state = build_initial_state_fn(
-        profile_name,
-        str(seed["research_direction"]),
-        seed,
-        continue_loop=False,
-        extra_state=extra_state,
-    )
-    result = run_pipeline_graph_fn(
-        profile_name,
-        profile,
-        initial_state=initial_state,
-        start_node=start_node,
-        print_results=True,
-    )
-    return start_node, result
+    approved = state.get("approved_candidates") or []
+    if not state.get("approved_plan") or not approved:
+        raise ValueError("Approve a selection before executing")
+    launches = launch_collection(profile)
+    runs = []
+    for item in approved:
+        run_id = item["revision"]
+        node = choose_start_node(item, brainstorm_cfg, profile)
+        key = {"_id": run_id}
+        launch = dict(profile=profile_name, session_id=state["session_id"], candidate=item["proposals"][0]["name"],
+                      candidate_id=item["candidate_id"], revision=item["revision"], start_node=node,
+                      status="running", started_at=_now_iso())
+        try:
+            launches.insert_one(dict(launch, **key))
+        except DuplicateKeyError:
+            claimed = launches.update_one(dict(key, status="queued"), {"$set": launch})
+            if not claimed.modified_count:
+                runs.append(launches.find_one(key))
+                continue
+        try:
+            seed = dict(item, brainstorm_run_id=run_id, brainstorm_candidate_id=item["candidate_id"],
+                        brainstorm_revision=item["revision"], brainstorm_evidence=item["evidence"],
+                        brainstorm_success_criteria=item["success_criteria"])
+            initial = build_initial_state_fn(profile_name, item["research_direction"], seed,
+                                            continue_loop=False, extra_state={"proposals": item["proposals"],
+                                            "implementation_plans": item["implementation_plans"]})
+            result = run_pipeline_graph_fn(profile_name, profile, initial_state=initial, start_node=node,
+                                           print_results=False)
+            trials = result.get("experiment_results") or []
+            errors = result.get("errors") or []
+            failed = not (trials or result.get("stored_result_ids")) or any(t.get("status") in {"failed", "error"} for t in trials)
+            from core.result_identity import scoped_result_key
+            stored = result.get("stored_result_ids") or []
+            origin = result.get("checkpoint_origin_run_id") or result.get("checkpoint_run_id")
+            records = [scoped_result_key(profile_name, origin, key) for key in stored] if origin else stored
+            outcome = dict(result_record_ids=records, status="failed" if failed or (errors and not trials) else "completed",
+                           experiment_results=trials, stored_result_ids=result.get("stored_result_ids") or [], errors=errors)
+        except Exception as exc:
+            log.exception("Brainstorm experiment failed")
+            from core.result_identity import scoped_result_key
+            stored = result.get("stored_result_ids") or []
+            origin = result.get("checkpoint_origin_run_id") or result.get("checkpoint_run_id")
+            records = [scoped_result_key(profile_name, origin, key) for key in stored] if origin else stored
+            outcome = dict(result_record_ids=records, status="failed", errors=[str(exc)])
+        launches.update_one(key, {"$set": dict(outcome, finished_at=_now_iso())})
+        runs.append(launches.find_one(key))
+    state["status"] = "failed" if any(r["status"] == "failed" for r in runs) else (
+        "running" if any(r["status"] == "running" for r in runs) else "completed")
+    return runs[0]["start_node"], {"runs": runs}
+
+
+def launch_collection(profile):
+    store = MemoryService.for_profile(profile).document_store
+    return store.collection.database["brainstorm_launches"]
 
 
 def _load_callable(dotted_path: str) -> Callable[..., Any] | None:
@@ -692,6 +747,7 @@ def _plan_prompt_payload(state: BrainstormState, prompt_cfg: dict[str, Any]) -> 
     return {
         "goal": _compact_text(state.get("current_goal", ""), max_text_chars),
         "current_summary": _compact_text(render_consensus_summary(summary_state), max_summary_chars),
+        "existing_proposals": _compact_sequence((state.get("plan_draft") or {}).get("proposals", []), max_items=max_items, max_text_chars=max_text_chars),
         "planning_inputs": {
             "candidate_options": _compact_sequence(consensus.get("active_options") or [], max_items=max_items, max_text_chars=max_text_chars),
             "risks_or_objections": _compact_sequence(consensus.get("objections") or [], max_items=max_items, max_text_chars=max_text_chars),
@@ -797,8 +853,12 @@ def _render_plan_list(title: str, items: list[Any]) -> str:
     if not items:
         return ""
     lines = [f"{title}:"]
-    for item in items[:5]:
+    for item in items:
         lines.append(f"  - {_plan_item_text(item)}")
+        if title == "Proposals" and isinstance(item, dict):
+            for key in ("hypothesis", "baseline", "dataset", "metric", "success_criterion", "evidence_ids"):
+                if item.get(key):
+                    lines.append(f"    {key}: {item[key]}")
     return "\n".join(lines)
 
 

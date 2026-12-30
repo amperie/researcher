@@ -110,13 +110,15 @@ def test_feedback_resets_stale_consensus_and_preserves_seed_context(minimal_prof
 
     updated = engine.apply_command(state, "feedback focus only on macro regime filters", emit=messages.append)
 
-    assert updated["current_goal"] == "focus only on macro regime filters"
-    assert updated["consensus"]["agreed_points"] == []
-    assert updated["consensus"]["evidence"] == [{"title": "Imported run", "summary": "seed context"}]
-    assert updated["plan_draft"]["proposals"] == []
-    assert updated["approved_plan"] is False
-    assert len(updated["turn_log"]) == 1
-    assert any("consensus was cleared" in message for message in messages)
+    assert updated["current_goal"] == "direction"
+    assert updated["user_intent_notes"] == ["focus only on macro regime filters"]
+    assert len(updated["consensus"]["evidence"]) == 2
+    assert updated["plan_draft"]["proposals"] == [{"name": "old proposal"}]
+    assert not updated["approved_plan"]
+    assert len(updated["turn_log"]) == 2
+    engine.apply_command(state, "redirect new question")
+    assert state["current_goal"] == "new question"
+    assert not state["plan_draft"]["proposals"]
 
 
 def test_plan_command_normalizes_string_proposals_and_implementation_plans(minimal_profile):

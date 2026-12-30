@@ -68,23 +68,7 @@ def plan_implementation_node(state: ResearchState, profile: dict) -> dict:
         plans, errors = _normalize_implementation_plans(raw, proposals)
         if errors or [p["proposal_name"] for p in plans] != [p["name"] for p in proposals]:
             raise ValueError("Plan entries must match the proposals in order")
-        if len({p["class_name"] for p in plans}) != len(plans):
-            raise ValueError("Duplicate class names")
-        for plan in plans:
-            if not plan["class_name"].isidentifier() or keyword.iskeyword(plan["class_name"]):
-                raise ValueError("Expected a valid class name")
-            if len(json.dumps(plan, ensure_ascii=False)) > rules.get("max_plan_chars", 12000):
-                raise ValueError("Plan too long. Summarize steps and reference existing parameters")
-            for key in rules.get("required_fields", []):
-                if key not in plan or plan[key] is None or plan[key] == "":
-                    raise ValueError(f"Missing plan field {key}")
-            if "imports_needed" in rules.get("required_fields", []) and not isinstance(plan["imports_needed"], list):
-                raise ValueError("imports_needed must be a list")
-            if "method_steps" in rules.get("required_fields", []):
-                steps = plan["method_steps"]
-                if not isinstance(steps, list) or not 1 <= len(steps) <= 10 or not all(
-                        isinstance(x, str) and x.strip() for x in steps):
-                    raise ValueError("Use up to ten short method_steps strings")
+        validate_implementation_plans(plans, rules)
         log.info("Validated %d plans on attempt %d", len(plans), attempt)
     except Exception as exc:
         log.warning("Planning attempt %d failed: %s", attempt, exc)
@@ -267,3 +251,23 @@ def _default_class_name(proposal_name: str) -> str:
     if not parts:
         return "GeneratedPlan"
     return "".join(part[:1].upper() + part[1:] for part in parts)
+
+
+def validate_implementation_plans(plans, rules):
+    if len({p["class_name"] for p in plans}) != len(plans):
+        raise ValueError("Duplicate class names")
+    for plan in plans:
+        if not plan["class_name"].isidentifier() or keyword.iskeyword(plan["class_name"]):
+            raise ValueError("Expected a valid class name")
+        if len(json.dumps(plan, ensure_ascii=False)) > rules.get("max_plan_chars", 12000):
+            raise ValueError("Plan too long. Summarize steps and reference existing parameters")
+        for key in rules.get("required_fields", []):
+            if key not in plan or plan[key] is None or plan[key] == "":
+                raise ValueError(f"Missing plan field {key}")
+        if "imports_needed" in rules.get("required_fields", []) and not isinstance(plan["imports_needed"], list):
+            raise ValueError("imports_needed must be a list")
+        if "method_steps" in rules.get("required_fields", []):
+            steps = plan["method_steps"]
+            if not isinstance(steps, list) or not 1 <= len(steps) <= 10 or not all(
+                    isinstance(x, str) and x.strip() for x in steps):
+                raise ValueError("Use up to ten short method_steps strings")

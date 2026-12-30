@@ -21,6 +21,7 @@ def cli(monkeypatch, tmp_path):
     monkeypatch.setattr(profile_loader, "load_profile", lambda _: profile)
     for mod in [main, run_node]:
         monkeypatch.setattr(mod, "dev_path", lambda *parts: tmp_path.joinpath(*parts))
+    for mod in [main, run_node]:
         monkeypatch.setattr(mod, "run_periodic_dev_cleanup", lambda: NS(skipped=True))
     monkeypatch.setattr(main, "setup_logging", Mock())
     monkeypatch.setattr(main, "_configure_output", Mock())
@@ -136,7 +137,7 @@ def test_lists_and_node(cli, monkeypatch, tmp_path, capsys):
     assert "research" in capsys.readouterr().out
 
 
-def test_brainstorm_cli(cli, monkeypatch):
+def test_brainstorm_cli(cli, monkeypatch, capsys):
     _, _, invoke = cli
     engine = Mock()
     engine.run_until_pause.return_value = {"status": "paused"}
@@ -149,6 +150,7 @@ def test_brainstorm_cli(cli, monkeypatch):
     monkeypatch.setattr(brainstorm, "execute_brainstorm_handoff", execute)
     invoke(["--mode", "brainstorm", "--direction", "demo"], ["help", "", "execute"])
     execute.assert_called_once()
+    assert brainstorm.HELP_TEXT.rstrip() in capsys.readouterr().out
 
 
 def test_expiry_keeps_active_jobs_and_newest(monkeypatch, tmp_path):

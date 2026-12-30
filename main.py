@@ -22,11 +22,14 @@ from core.graph import checkpoints
 from core.maintenance.dev_cleanup import run_periodic_dev_cleanup
 from core.pipeline_resume import build_resume_state, ensure_resume_state_for_node
 from core.utils.logger import setup_logging, get_logger, temporarily_raise_console_log_level
-from core.utils import terminal_progress
 
 log = get_logger(__name__)
 
-_CLI_EPILOG = """Use --profile NAME --direction TEXT."""
+_CLI_EPILOG = """Examples:
+  python main.py --list-profiles
+  python main.py --profile example --direction "Compare baselines"
+  python main.py --mode brainstorm --direction "Explore a hypothesis"
+  python brainstorm.py -h"""
 
 
 class _BrainstormSpinner:
@@ -154,7 +157,7 @@ def _colorize_brainstorm_role_line(line: str) -> str:
     return raw
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser(*, brainstorm_only: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Configuration-driven research pipeline and interactive brainstorm runner.",
         epilog=_CLI_EPILOG,
@@ -170,7 +173,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Runner mode. pipeline executes the graph; brainstorm starts an interactive planning session.",
     )
     parser.add_argument("--direction", type=str, default=None,
-                        help="Fresh research direction or question. In pipeline mode, omit it to be prompted.")
+                        help="Research question. Omit it to be prompted when starting a fresh session.")
     parser.add_argument(
         "--brainstorm-config",
         "--config",
@@ -259,16 +262,29 @@ def _build_parser() -> argparse.ArgumentParser:
     ops.add_argument("--assets", choices=["push", "pull", "verify"], help="Sync pinned provider inputs via MinIO.")
     parser.add_argument("--list-nodes", action="store_true",
                         help="List pipeline nodes for the selected profile and exit.")
+    if brainstorm_only:
+        parser.description = "Start or resume an interactive Researcher brainstorm."
+        parser.epilog = ('Examples:\n  python brainstorm.py --direction "Compare baselines"\n'
+                         '  python brainstorm.py --profile example --resume-brainstorm SESSION_ID\n\n'
+                         'At the brainstorm prompt, type help to list interactive commands.')
+        visible = {"help", "profile", "direction", "brainstorm_config", "resume_brainstorm",
+                   "source_experiment", "handoff", "proposal_seed", "next_step", "list_profiles"}
+        for action in parser._actions:
+            if action.dest not in visible:
+                action.help = argparse.SUPPRESS
     return parser
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = _build_parser()
+def parse_args(argv: list[str] | None = None, *, brainstorm_only: bool = False) -> argparse.Namespace:
+    parser = _build_parser(brainstorm_only=brainstorm_only)
     args_list = list(sys.argv[1:] if argv is None else argv)
     if len(args_list) == 1 and args_list[0].strip().lower() == "help":
         parser.print_help()
         raise SystemExit(0)
-    return parser.parse_args(args_list)
+    args = parser.parse_args(args_list)
+    if brainstorm_only:
+        args.mode = "brainstorm"
+    return args
 
 
 def _choose_run_mode(args: argparse.Namespace) -> str:
@@ -304,9 +320,9 @@ def run_pipeline_graph(
                             write_snapshot=_write_state_snapshot, reporter=_print_results)
 
 
-def main() -> None:
+def main(*, brainstorm_only: bool = False) -> None:
     _configure_output()
-    args = parse_args()
+    args = parse_args(brainstorm_only=brainstorm_only)
     if args.preflight or args.assets:
         from core.plugins.loader import load_adapter
         from core.utils.profile_loader import load_profile as lookup
@@ -675,6 +691,7 @@ def _edit_brainstorm_plan(state: dict[str, Any], brainstorm_cfg: dict[str, Any])
         print("Plan must be a JSON object — changes discarded.", file=sys.stderr)
         return state
 
+    state["approved_plan"] = False
     state["plan_draft"] = edited
     state["execution_handoff"] = build_execution_handoff(state, brainstorm_cfg)
     state["last_summary"] = render_consensus_summary(state)
@@ -760,7 +777,7 @@ def _run_brainstorm_mode(args: argparse.Namespace, profile_name: str, profile: d
                 print("Brainstorm session exited.")
                 return
             if state.get("status") == "approved_for_execution":
-                start_node, _result = execute_brainstorm_handoff(
+                start_node, result = execute_brainstorm_handoff(
                     state,
                     brainstorm_cfg,
                     build_initial_state_fn=build_initial_state,
@@ -769,6 +786,10 @@ def _run_brainstorm_mode(args: argparse.Namespace, profile_name: str, profile: d
                     profile=profile,
                 )
                 persist_brainstorm_session(profile, brainstorm_cfg, state)
+                for run in result.get("runs", []):
+                    print(f"{run['candidate']} [{run['status']}] {run['_id']}")
+                    for error in run.get("errors", []):
+                        print(f"  {error}")
                 print(f"Brainstorm handoff executed from node: {start_node}")
                 return
 

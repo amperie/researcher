@@ -69,6 +69,12 @@ class ResearchState(TypedDict, total=False):
     source_proposal_seed_title: str
     """Human-readable proposal-seed title carried forward for lineage and UI."""
 
+    source_brainstorm_session_id: str
+    brainstorm_candidate_id: str
+    brainstorm_revision: str
+    brainstorm_run_id: str
+    brainstorm_evidence: list[dict]
+    brainstorm_success_criteria: list
     root_run_family_id: str
     """Stable lineage id shared by the initial direction and all descendant runs."""
 

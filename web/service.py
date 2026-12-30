@@ -475,7 +475,14 @@ def create_brainstorm_session(profile_name: str, payload: dict[str, Any]) -> dic
 def get_brainstorm_session(profile_name: str, session_id: str) -> dict[str, Any]:
     profile = load_profile(profile_name)
     state = load_brainstorm_session(profile, session_id)
+    from core.brainstorm.engine import launch_collection
+    runs = list(launch_collection(profile).find({"profile": profile_name, "session_id": session_id}))
+    selected = {item["revision"] for item in state.get("approved_candidates", [])}
+    statuses = [r["status"] for r in runs if r["_id"] in selected]
+    if state.get("approved_plan") and statuses:
+        state["status"] = next((s for s in ("running", "queued", "failed") if s in statuses), "completed")
     return {
+        "runs": runs,
         "profile_name": profile_name,
         "session_id": session_id,
         "status": state.get("status"),
@@ -490,9 +497,11 @@ def command_brainstorm_session(profile_name: str, session_id: str, payload: dict
     brainstorm_cfg = load_brainstorm_config(payload.get("brainstorm_config") or state.get("brainstorm_config_path"))
     engine = BrainstormEngine(profile, brainstorm_cfg)
     command = payload.get("command") or payload.get("text") or ""
-    state = engine.apply_command(state, command)
+    messages = []
+    state = engine.apply_command(state, command, emit=messages.append)
     persist_brainstorm_session(profile, brainstorm_cfg, state)
     return {
+        "messages": messages,
         "profile_name": profile_name,
         "session_id": session_id,
         "status": state.get("status"),
@@ -501,64 +510,28 @@ def command_brainstorm_session(profile_name: str, session_id: str, payload: dict
     }
 
 
-def execute_brainstorm_session(profile_name: str, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def execute_brainstorm_session(profile_name: str, session_id: str, payload: dict[str, Any], background=None) -> dict[str, Any]:
     profile = load_profile(profile_name)
     state = load_brainstorm_session(profile, session_id)
     brainstorm_cfg = load_brainstorm_config(payload.get("brainstorm_config") or state.get("brainstorm_config_path"))
-    start_node, result = execute_brainstorm_handoff(
-        state,
-        brainstorm_cfg,
-        build_initial_state_fn=_build_initial_state_for_web,
-        run_pipeline_graph_fn=_run_pipeline_graph_for_web,
-        profile_name=profile_name,
-        profile=profile,
-    )
-    state["status"] = "completed"
-    persist_brainstorm_session(profile, brainstorm_cfg, state)
-    return {
-        "profile_name": profile_name,
-        "session_id": session_id,
-        "start_node": start_node,
-        "result": result,
-    }
-
-
-def _build_initial_state_for_web(
-    profile_name: str,
-    direction: str,
-    seed: dict[str, Any],
-    *,
-    continue_loop: bool,
-    extra_state: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    from core.application import build_initial_state
-
-    return build_initial_state(
-        profile_name,
-        direction,
-        seed,
-        continue_loop=continue_loop,
-        extra_state=extra_state,
-    )
-
-
-def _run_pipeline_graph_for_web(
-    profile_name: str,
-    profile: dict[str, Any],
-    *,
-    initial_state: dict[str, Any],
-    start_node: str,
-    print_results: bool = False,
-) -> dict[str, Any]:
-    from core.application import run_pipeline_graph
-
-    return run_pipeline_graph(
-        profile_name,
-        profile,
-        initial_state=initial_state,
-        start_node=start_node,
-        print_results=print_results,
-    )
+    if not state.get("approved_plan") or not state.get("approved_candidates"):
+        raise ValueError("Approve a selection before executing")
+    from core.brainstorm.engine import launch_collection
+    from core.application import build_initial_state, run_pipeline_graph
+    collection = launch_collection(profile)
+    for item in state["approved_candidates"]:
+        collection.update_one({"_id": item["revision"]}, {"$setOnInsert": {
+            "status": "queued", "profile": profile_name, "session_id": session_id,
+            "candidate": item["proposals"][0]["name"], "revision": item["revision"],
+            "candidate_id": item["candidate_id"]}}, upsert=True)
+    def run():
+        return execute_brainstorm_handoff(state, brainstorm_cfg, build_initial_state_fn=build_initial_state,
+            run_pipeline_graph_fn=run_pipeline_graph, profile_name=profile_name, profile=profile)
+    if background is None:
+        node, result = run()
+        return dict(session_id=session_id, start_node=node, result=result)
+    background.add_task(run)
+    return get_brainstorm_session(profile_name, session_id)
 
 
 def _load_context(profile_name: str) -> ProfileContext:

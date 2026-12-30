@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.gzip import GZipMiddleware
 
 from web.service import (
     command_brainstorm_session,
@@ -28,6 +29,7 @@ from navigator.routes import install
 from web.progress import router
 
 app = FastAPI(title="Researcher workspace", version="1.0.0")
+app.add_middleware(GZipMiddleware, minimum_size=2048, compresslevel=3)
 app.include_router(router)
 from web.ui_api import router as presentation_router
 app.include_router(presentation_router)
@@ -133,9 +135,9 @@ def api_command_brainstorm_session(profile_name: str, session_id: str, payload: 
 
 
 @app.post("/api/brainstorm/sessions/{profile_name}/{session_id}/execute")
-def api_execute_brainstorm_session(profile_name: str, session_id: str, payload: dict | None = Body(default=None)) -> dict:
+def api_execute_brainstorm_session(profile_name: str, session_id: str, background: BackgroundTasks, payload: dict | None = Body(default=None)) -> dict:
     try:
-        return execute_brainstorm_session(profile_name, session_id, payload or {})
+        return execute_brainstorm_session(profile_name, session_id, payload or {}, background)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

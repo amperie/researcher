@@ -23,6 +23,7 @@ def test_session_round_trip_and_handoff(stores, monkeypatch):
     with pytest.raises(KeyError):
         engine.load_brainstorm_session(profile, "missing")
     state = engine.create_brainstorm_state(profile_name="alpha", direction="question", brainstorm_cfg={})
+    state["plan_draft"]["proposals"] = [{"name": "trial"}]
     controller = engine.BrainstormEngine(profile, {})
     output = []
     for action in ("summary", "edit_plan", "approve_plan", "start_execution"):
@@ -33,7 +34,7 @@ def test_session_round_trip_and_handoff(stores, monkeypatch):
     restored = engine.load_brainstorm_session(profile, state["session_id"])
     assert restored["approved_plan"]
     assert memory.find_one_record({"object_type": "brainstorm_plan"})["metadata"]["approved"]
-    build, run = Mock(), Mock()
+    build, run = Mock(), Mock(return_value={"experiment_results": [{"status": "completed"}]})
     node, result = engine.execute_brainstorm_handoff(
         restored,
         {},
@@ -43,19 +44,19 @@ def test_session_round_trip_and_handoff(stores, monkeypatch):
         profile=profile,
     )
     assert build.call_args.args[1] == "question"
-    assert run.call_args.kwargs["start_node"] == node and result is run.return_value
+    assert run.call_args.kwargs["start_node"] == node and result["runs"][0]["status"] == "completed"
 
 
 def test_research_request_is_one_shot(monkeypatch):
     controller = engine.BrainstormEngine({}, {})
     monkeypatch.setattr(controller, "run_until_pause", Mock())
     state = dict(
-        current_goal="goal",
+        current_goal="goal", role_configs=[dict(persona_type="researcher", tools=["memory"])],
         progress=dict(round_index=3),
         consensus=dict(open_questions=["question"], next_recommendation="next"),
     )
     controller.apply_command(state, dict(type="request_research", query="specific"))
-    assert state["progress"]["round_index"] == 0
+    assert state["progress"]["round_index"] == 3
     assert controller._research_query_for_round(state) == "specific"
     assert "question" in controller._research_query_for_round(state)
     state["consensus"].pop("open_questions")

@@ -158,6 +158,8 @@ def _default_brainstorm_config() -> dict[str, Any]:
                     "Generate a structured brainstorming plan as JSON with keys: "
                     "research_direction, refined_ideas, proposals, implementation_plans, "
                     "constraints, exclusions, success_criteria, unresolved_questions. "
+                    "Use unique, stable proposal names and give each a hypothesis, baseline, dataset, metric, "
+                    "success criterion, and supporting evidence IDs. Preserve earlier candidates unless dismissed. "
                     "Keep entries terse and avoid explanatory prose."
                 ),
                 "human_template": "{plan_input_json}",

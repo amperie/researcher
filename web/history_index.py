@@ -136,7 +136,7 @@ class HistoryIndex:
             # observation under a signature not describing its bytes.
         return None
 
-    def groups(self, root, *, read, validate):
+    def groups(self, root, *, read, validate, project=None, wanted=None):
         """Return grouped snapshots in existing lexical filename order."""
         source = Path(root)
         # Strings avoid Path.relative_to/hash work for every unchanged entry.
@@ -151,6 +151,10 @@ class HistoryIndex:
                 snapshot = self._snapshot(key, path, read, validate)
                 if snapshot is not None:
                     file, family, profile, name, item = snapshot
+                    if wanted is not None and wanted != family:
+                        continue
+                    if project is not None:
+                        item = project(item)
                     try:
                         detached = (file, profile, _copy_json(name), _copy_json(item))
                     except RecursionError:

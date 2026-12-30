@@ -65,6 +65,8 @@ class BrainstormState(TypedDict, total=False):
         "approved_for_execution",
         "executing",
         "completed",
+        "queued",
+        "failed",
         "cancelled",
     ]
     current_goal: str
@@ -81,6 +83,7 @@ class BrainstormState(TypedDict, total=False):
     prompt_config: dict
     progress: dict
     execution_handoff: dict
+    approved_candidates: list[dict]
     approved_plan: bool
     last_summary: str
     errors: list[str]

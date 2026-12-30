@@ -66,9 +66,21 @@ def _history_snapshot(file, item):
     return key, profile, name, item
 
 
-def history(root):
+def _history_summary(item):
+    state = item["state"]
+    fields = ("root_run_family_id", "campaign_id", "campaign_title", "research_direction",
+              "loop_index", "iteration", "checkpoint_run_id", "pipeline_outcome")
+    compact = {k: state[k] for k in fields if k in state}
+    trial = state.get("trial_context") or {}
+    compact["trial_context"] = dict(id=trial.get("id"), name=trial.get("name"), failure=bool(trial.get("failure")))
+    compact["experiment_artifacts"] = bool(state.get("experiment_artifacts"))
+    return dict(state=compact, date=item["date"], stage=item["stage"], error=bool(item.get("error")), writes=[])
+
+
+def history(root, *, summary=False, wanted=None):
     """Detached snapshots for callers; edits cannot poison the cache."""
-    return _history_index.groups(runtime_path(root/'dev/state'), read=read, validate=_history_snapshot)
+    return _history_index.groups(runtime_path(root/'dev/state'), read=read, validate=_history_snapshot,
+                                 project=_history_summary if summary else None, wanted=wanted)
 
 
 def stage_outcome(item):
@@ -253,7 +265,7 @@ def runs(live:bool=False, limit:int|None=None, cursor:str|None=None):
                 iso(j['updated']),'Execution',subtitle=j['request']['request_id'],campaign_id=j['request'].get('campaign_id'),requestMode=j['request'].get('mode')))
     except Exception:alerts.append('Execution queue unavailable')
     if not live:
-        for key,items in history(ROOT).items():
+        for key,items in history(ROOT, summary=True).items():
             _,profile,title,item=items[-1]
             failed=item.get('error') or (item['state'].get('trial_context') or {}).get('failure')
             outcome = item['state'].get('pipeline_outcome') or {}
@@ -343,11 +355,11 @@ def execution_detail(key):
 
 def history_detail(key):
     if key.startswith('history-'):
-        items=history(ROOT).get(key)
+        items=history(ROOT, wanted=key).get(key)
         if items:return safe(timeline(key,items))
 
 
-def journal_detail(key):
+def journal_detail(key, compact=False):
     if key.startswith("journal-") and (path := journals().get(key[8:])) is not None:
         steps = []
         try:
@@ -355,7 +367,7 @@ def journal_detail(key):
             for i, state in CampaignJournal(path).steps():
                 view=legacy_view(state.pop("_view",{}))
                 steps.append(step(view.get("title",f"Step {i}"),str(i),"recorded",view.get("summary",""),
-                    state=state,output=state,metrics=view.get("metrics",{}),presentation=view.get("presentation",{}),
+                    state=state,**({} if compact else {"output":state}),metrics=view.get("metrics",{}),presentation=view.get("presentation",{}),
                     total=view.get("total"),files=view.get("files",[])))
             return safe(dict(id=key,title=key[8:],profile=journal_profile(path),loops=[dict(title=key[8:],steps=steps)]))
         except Exception as exc:
@@ -363,11 +375,13 @@ def journal_detail(key):
 
 
 @router.get('/runs/{key}')
-def detail(key:str):
+def detail(key:str, compact:bool=False):
     # Keep the v1 route's precedence; scoped UI routes select a specific reader.
-    for reader in (execution_detail, history_detail, journal_detail):
+    for reader in (execution_detail, history_detail):
         if (data := reader(key)) is not None:
             return data
+    if (data := journal_detail(key, compact=compact)) is not None:
+        return data
     return extension(key,"explorer.detail")
 
 

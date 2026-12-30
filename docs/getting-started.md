@@ -40,6 +40,14 @@ uv run --no-sync python -m web
 
 Open http://127.0.0.1:8091 to compare trials, inspect state changes and download evidence. The explorer reads local SQLite journals from `dev/journals` or `RESEARCHER_JOURNALS`. For a browser smoke test, create the example journal above and run `node navigator/browser_test.mjs` with Node 22 and Edge or CHROME_BIN set to your browser executable.
 
+Start an interactive brainstorm from the checkout with the graph environment active:
+
+```sh
+python brainstorm.py --direction "What should we test next?"
+```
+
+At the brainstorm prompt, type `help` for commands and resume options.
+
 The optional graph CLI is `python main.py --help`. It supports iterative proposals, code generation, validation, execution, memory, director decisions and recovery. Set RESEARCHER_PROFILES to directories of trusted YAML profiles or RESEARCHER_PROVIDER to a manifest that supplies catalog and profile. Run `python main.py --list-profiles` and `python main.py --profile NAME --list-nodes` before starting a graph. Service-backed stages need the credentials and infrastructure specified by their profile.
 
 ## Trust and contributions

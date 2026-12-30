@@ -85,7 +85,7 @@ def test_sessions(explorer, monkeypatch):
     )
     state["status"] = "approved_for_execution"
     response = http.post(endpoint + "/execute", json={})
-    assert response.status_code == 200, response.text
+    assert response.status_code == 400, response.text
 
 
 @pytest.mark.parametrize("exception,code", [(KeyError, 404), (ValueError, 400), (RuntimeError, 500)])

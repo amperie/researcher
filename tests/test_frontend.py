@@ -19,7 +19,7 @@ def test_direct_frontend(monkeypatch):
     ]
     monkeypatch.setattr(progress, "extensions", lambda: [("", provider)])
     monkeypatch.setattr(progress, "execution_queue", lambda: None)
-    monkeypatch.setattr(progress, "history", lambda _: {})
+    monkeypatch.setattr(progress, "history", lambda _, **kwargs: {})
     monkeypatch.setenv("RESEARCHER_JOURNALS", "")
     with TestClient(app) as ui:
         assert "director.svg" in ui.get("/").text

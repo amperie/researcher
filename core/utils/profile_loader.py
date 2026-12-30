@@ -1,16 +1,18 @@
 """Research profile loader.
 
-Loads and validates a research profile YAML from configs/profiles/<name>.yaml.
+Loads and validates research YAML from configured directories and sibling plugins.
 The profile is the single source of truth for a research domain — it controls
 pipeline steps, LLM models, prompts, datasets, base classes, and storage targets.
 """
 from __future__ import annotations
 
-from researcher.storage import FileStore
+import os
 from functools import lru_cache
 from pathlib import Path
 
 import yaml
+
+from researcher.storage import FileStore
 
 from core.tools.research_tool_catalog import ResearchToolCatalogError, resolve_research_tool_refs
 from core.utils.logger import get_logger
@@ -18,8 +20,15 @@ from core.utils.logger import get_logger
 log = get_logger(__name__)
 
 _PROFILES_DIR = Path("configs/profiles")
-
+_SIBLING_PROFILES = Path(__file__).resolve().parents[3] / "researcher-plugins" / "profiles"
 _REQUIRED_KEYS = {"name", "pipeline", "llm", "prompts"}
+
+
+def _profile_dirs():
+    for directory in filter(None, os.getenv("RESEARCHER_PROFILES", "").split(os.pathsep)):
+        yield Path(directory).expanduser()
+    yield _PROFILES_DIR
+    yield _SIBLING_PROFILES
 
 
 def _resolve_extension_paths(profile, root):
@@ -34,7 +43,7 @@ def _resolve_extension_paths(profile, root):
 def load_profile(name: str) -> dict:
     """Load a research profile by name.
 
-    Looks for ``configs/profiles/<name>.yaml``.
+    Checks explicit profile directories, checkout profiles, then sibling plugins.
 
     Args:
         name: Profile name (e.g. 'example').
@@ -46,15 +55,10 @@ def load_profile(name: str) -> dict:
         FileNotFoundError: If the profile file does not exist.
         ValueError: If required top-level keys are missing.
     """
-    import os
     if not name or any(x in name for x in ("/", "\\", ":", "..")):
         raise ValueError("Invalid profile id")
-    path = _PROFILES_DIR / f"{name}.yaml"
-    for directory in filter(None, os.getenv("RESEARCHER_PROFILES", "").split(os.pathsep)):
-        candidate = Path(directory).expanduser() / f"{name}.yaml"
-        if candidate.is_file():
-            path = candidate
-            break
+    filename = f"{name}.yaml"
+    path = next((d / filename for d in _profile_dirs() if (d / filename).is_file()), _PROFILES_DIR / filename)
     manifest = os.environ.get("RESEARCHER_PROVIDER")
     if manifest and not path.is_file():
         from researcher import Plugin
@@ -112,10 +116,7 @@ def load_profile_cached(name: str) -> dict:
 
 def list_profiles() -> list[str]:
     """Return names of all available profiles (without .yaml extension)."""
-    import os
-    profiles = {p.stem for p in FileStore.match(_PROFILES_DIR, "*.yaml")}
-    for directory in filter(None, os.getenv("RESEARCHER_PROFILES", "").split(os.pathsep)):
-        profiles.update(p.stem for p in FileStore.match(Path(directory).expanduser(), "*.yaml"))
+    profiles = {p.stem for d in _profile_dirs() for p in FileStore.match(d, "*.yaml")}
     if manifest := os.environ.get("RESEARCHER_PROVIDER"):
         from researcher import Plugin
         profiles.update(Plugin(manifest).call("catalog")["profiles"])

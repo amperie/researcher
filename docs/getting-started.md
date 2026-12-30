@@ -69,3 +69,8 @@ Explorer on an ephemeral port, executes the existing browser smoke and stops
 the service. CI runs this check. It does not change normal server settings
 or invoke live providers. For a manual new-provider audit, see the
 [presentation guide](extensibility/presentation.md).
+
+With sibling checkouts, Researcher automatically lists YAML profiles from
+`../researcher-plugins/profiles/`. Explicit `RESEARCHER_PROFILES` directories
+win name collisions, followed by `configs/profiles/` and then the sibling catalog.
+Run `uv run brainstorm.py --list-profiles` to inspect discovery.

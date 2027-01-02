@@ -16,6 +16,7 @@ from core.memory.research_kg import GraphCanonicalCandidate, GraphCanonicalLooku
 from core.tools.chroma_tool import ChromaStore
 from core.utils.logger import get_logger
 
+DuplicateRecord = pymongo.errors.DuplicateKeyError
 log = get_logger(__name__)
 
 

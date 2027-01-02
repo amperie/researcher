@@ -19,7 +19,7 @@ def test_storage_boundary():
     adapters = {
         "core/results.py", "core/memory/backends.py", "core/tools/chroma_tool.py",
         "core/artifacts/store.py", "core/llm/usage.py", "core/platform/database.py",
-        "researcher/execution/queue.py", "researcher/journal.py",
+        "researcher/execution/queue.py", "researcher/journal.py", "researcher/publication_store.py",
     }
     paths = [root / "main.py", root / "run_node.py"]
     for folder in ("core", "researcher", "web", "navigator", "configs"):

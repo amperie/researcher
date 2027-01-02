@@ -8,7 +8,7 @@ import time
 from typing import Any, Callable
 from uuid import uuid4
 
-from pymongo.errors import DuplicateKeyError
+from core.memory.backends import DuplicateRecord
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from core.brainstorm.commands import parse_brainstorm_command
@@ -676,7 +676,7 @@ def execute_brainstorm_handoff(
                       status="running", started_at=_now_iso())
         try:
             launches.insert_one(dict(launch, **key))
-        except DuplicateKeyError:
+        except DuplicateRecord:
             claimed = launches.update_one(dict(key, status="queued"), {"$set": launch})
             if not claimed.modified_count:
                 runs.append(launches.find_one(key))

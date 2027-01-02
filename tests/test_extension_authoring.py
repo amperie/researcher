@@ -222,7 +222,7 @@ def test_unreadable_journal_does_not_hide_other_campaigns(tmp_path,monkeypatch):
     broken.write_bytes(b"not a database")
     monkeypatch.setenv("RESEARCHER_JOURNALS",str(tmp_path))
     monkeypatch.setattr(progress,"extensions",lambda:[])
-    monkeypatch.setattr(progress,"history",lambda _: {})
+    monkeypatch.setattr(progress,"history",lambda _, *, summary=False: {})
     monkeypatch.setattr(progress,"execution_queue",lambda:None)
     listing=progress.runs()
     assert any(row["id"]=="journal-journal" for row in listing["runs"])

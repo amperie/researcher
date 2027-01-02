@@ -1,0 +1,433 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Researcher publication event v1",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,200}$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "link": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "campaign",
+            "run",
+            "state",
+            "measurement",
+            "artifact",
+            "investigation",
+            "hypothesis",
+            "decision",
+            "finding",
+            "paper"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,200}$"
+        },
+        "relation": {
+          "enum": [
+            "part_of",
+            "reports",
+            "cites",
+            "tests",
+            "supports",
+            "challenges",
+            "produced",
+            "supersedes"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "relation"
+      ],
+      "additionalProperties": false
+    },
+    "campaign": {
+      "type": "object",
+      "properties": {
+        "title": {"$ref":"#/$defs/text"}
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "campaign": {"$ref":"#/$defs/text"},
+        "attempt": {"$ref":"#/$defs/text"},
+        "tracker": {"$ref":"#/$defs/text"},
+        "run_id": {"$ref":"#/$defs/text"},
+        "configuration_digest": {"$ref":"#/$defs/text"},
+        "dataset_revision": {"$ref":"#/$defs/text"},
+        "protocol": {"$ref":"#/$defs/text"}
+      },
+      "required": [],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "tracker": [
+          "run_id"
+        ],
+        "run_id": [
+          "tracker"
+        ]
+      },
+      "anyOf": [
+        {
+          "required": [
+            "campaign"
+          ]
+        },
+        {
+          "required": [
+            "run_id"
+          ]
+        }
+      ]
+    },
+    "state": {
+      "type": "object",
+      "properties": {
+        "phase": {"$ref":"#/$defs/text"},
+        "campaign": {"$ref":"#/$defs/text"},
+        "run": {"$ref":"#/$defs/text"},
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "phase"
+      ],
+      "additionalProperties": false
+    },
+    "measurement": {
+      "type": "object",
+      "properties": {
+        "metric": {"$ref":"#/$defs/text"},
+        "value": {
+          "type": "number"
+        },
+        "unit": {"$ref":"#/$defs/text"},
+        "split": {"$ref":"#/$defs/text"},
+        "uncertainty": {
+          "type": "number",
+          "minimum": 0
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "run": {"$ref":"#/$defs/text"},
+        "tracker": {"$ref":"#/$defs/text"},
+        "run_id": {"$ref":"#/$defs/text"},
+        "dataset_revision": {"$ref":"#/$defs/text"},
+        "protocol": {"$ref":"#/$defs/text"}
+      },
+      "required": [
+        "metric",
+        "value"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "tracker": [
+          "run_id"
+        ],
+        "run_id": [
+          "tracker"
+        ]
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "properties": {
+        "digest": {"$ref":"#/$defs/text"},
+        "media_type": {"$ref":"#/$defs/text"}
+      },
+      "required": [
+        "digest"
+      ],
+      "additionalProperties": false
+    },
+    "investigation": {
+      "type": "object",
+      "properties": {
+        "question": {"$ref":"#/$defs/text"}
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": false
+    },
+    "hypothesis": {
+      "type": "object",
+      "properties": {
+        "statement": {"$ref":"#/$defs/text"}
+      },
+      "required": [
+        "statement"
+      ],
+      "additionalProperties": false
+    },
+    "decision": {
+      "type": "object",
+      "properties": {
+        "statement": {"$ref":"#/$defs/text"},
+        "rationale": {"$ref":"#/$defs/text"}
+      },
+      "required": [
+        "statement"
+      ],
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "properties": {
+        "statement": {"$ref":"#/$defs/text"},
+        "limitations": {"$ref":"#/$defs/text"}
+      },
+      "required": [
+        "statement"
+      ],
+      "additionalProperties": false
+    },
+    "paper": {
+      "type": "object",
+      "properties": {
+        "title": {"$ref":"#/$defs/text"},
+        "doi": {"$ref":"#/$defs/text"}
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "record": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "campaign",
+            "run",
+            "state",
+            "measurement",
+            "artifact",
+            "investigation",
+            "hypothesis",
+            "decision",
+            "finding",
+            "paper"
+          ]
+        },
+        "id": {"$ref":"#/$defs/id"},
+        "status": {
+          "enum": [
+            "recorded",
+            "proposed",
+            "accepted",
+            "rejected",
+            "failed",
+            "completed",
+            "retracted",
+            "published"
+          ]
+        },
+        "fields": {
+          "type": "object"
+        },
+        "locator": {"$ref":"#/$defs/id"},
+        "effective": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "links": {
+          "type": "array",
+          "items": {"$ref":"#/$defs/link"},
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "status",
+        "fields",
+        "locator",
+        "effective",
+        "links"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "campaign"
+            },
+            "fields": {"$ref":"#/$defs/campaign"}
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "run"
+            },
+            "fields": {"$ref":"#/$defs/run"}
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "state"
+            },
+            "fields": {"$ref":"#/$defs/state"}
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "measurement"
+            },
+            "fields": {"$ref":"#/$defs/measurement"}
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "artifact"
+            },
+            "fields": {"$ref":"#/$defs/artifact"}
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "investigation"
+            },
+            "fields": {"$ref":"#/$defs/investigation"}
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "hypothesis"
+            },
+            "fields": {"$ref":"#/$defs/hypothesis"}
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "decision"
+            },
+            "fields": {"$ref":"#/$defs/decision"}
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "finding"
+            },
+            "fields": {"$ref":"#/$defs/finding"}
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "paper"
+            },
+            "fields": {"$ref":"#/$defs/paper"}
+          }
+        }
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "instance": {"$ref":"#/$defs/id"},
+    "dataset": {"$ref":"#/$defs/id"},
+    "policy": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "event_id": {"$ref":"#/$defs/id"},
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "observed": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "operation": {
+      "enum": [
+        "upsert",
+        "withdraw"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "campaign",
+        "run",
+        "state",
+        "measurement",
+        "artifact",
+        "investigation",
+        "hypothesis",
+        "decision",
+        "finding",
+        "paper"
+      ]
+    },
+    "id": {"$ref":"#/$defs/id"},
+    "record": {}
+  },
+  "required": [
+    "version",
+    "instance",
+    "dataset",
+    "policy",
+    "event_id",
+    "revision",
+    "observed",
+    "operation",
+    "kind",
+    "id",
+    "record"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "operation": {
+        "const": "upsert"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "record": {"$ref":"#/$defs/record"}
+    }
+  },
+  "else": {
+    "properties": {
+      "record": {
+        "type": "null"
+      }
+    }
+  }
+}

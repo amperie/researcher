@@ -151,3 +151,7 @@ legacy hints remain valid, and homogeneous-looking legacy metrics are not
 automatically comparable. For a new semantic model or intent, follow the
 [normative UX capability extension process](ux-engineering.md); never import
 host internals or create plugin-specific frontend code.
+
+## Read-only publications
+
+See the [publication contract and operator guide](cortex-publications.md) for the dependency-free `researcher.publications` reader, versioned event schema, approved journal and scientific-state exports, and separate read-only HTTP service.

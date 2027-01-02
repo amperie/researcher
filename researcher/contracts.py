@@ -10,7 +10,7 @@ from importlib.resources import files
 API_VERSION = "researcher/1"
 SEMANTIC_PRESENTATION_API = "researcher.presentation/1"
 _PRESENTATION_VERSION = re.compile(r"researcher\.presentation/[1-9][0-9]{0,5}\Z")
-SCHEMA_NAMES = ("provider-v1", "campaign-v1", "request-v1", "response-v1", "experiment-result-v1", "stage-v1", "reproducibility-v1", "presentation-v1", "view-v1", "semantic-presentation-v1")
+SCHEMA_NAMES = ("provider-v1", "campaign-v1", "request-v1", "response-v1", "experiment-result-v1", "stage-v1", "reproducibility-v1", "presentation-v1", "view-v1", "semantic-presentation-v1", "publication-v1")
 
 
 class ContractError(ValueError):
